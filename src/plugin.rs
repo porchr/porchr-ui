@@ -426,8 +426,8 @@ pub struct PluginHost {
     shiftwidth: usize,
     /// `porchr.opt.transcript_padding_top` (대화 창 위 여백)
     transcript_pad_top: u16,
-    /// `porchr.opt.hide_tools` (처음 띄울 때 끝난 도구 블록을 숨긴다, porchr#9)
-    hide_tools: bool,
+    /// `porchr.opt.hide_work` (처음 띄울 때 작업 과정을 숨긴다, porchr#62)
+    hide_work: bool,
     /// `porchr.opt.buffer_follow = "append"`: `/clear`·흐름으로 이어진 새 세션이 옛 세션을 목록에 남긴다 (기본 "replace", porchr#46)
     buffer_follow_append: bool,
     /// `porchr.opt.buffer_subs` (기본 false): 에이전트가 띄운 sub를 부모 세션이 목록에 있는 탭에 넣는다 (porchr#46)
@@ -771,7 +771,7 @@ impl PluginHost {
         let builtin_keys: bool = opt.get("builtin_keys").unwrap_or(true);
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
         let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(DEFAULT_TRANSCRIPT_PAD_TOP).clamp(0, 3);
-        let hide_tools: bool = opt.get::<Option<bool>>("hide_tools").ok().flatten().unwrap_or(false);
+        let hide_work: bool = opt.get::<Option<bool>>("hide_work").ok().flatten().unwrap_or(false);
         let buffer_follow_append = opt.get::<Option<String>>("buffer_follow").ok().flatten().is_some_and(|v| v == "append");
         let buffer_subs: bool = opt.get::<Option<bool>>("buffer_subs").ok().flatten().unwrap_or(false);
         let canvas_open = opt.get::<Option<String>>("canvas_open").ok().flatten().and_then(|v| crate::canvas::OpenMode::parse(&v)).unwrap_or_default();
@@ -875,7 +875,7 @@ impl PluginHost {
             normal_after_submit,
             shiftwidth,
             transcript_pad_top,
-            hide_tools,
+            hide_work,
             buffer_follow_append,
             buffer_subs,
             canvas_open,
@@ -937,7 +937,7 @@ impl PluginHost {
         if !self.started {
             // 세션을 바꿀 때마다 다시 하지 않는다
             self.started = true;
-            st.hide_tools = self.hide_tools;
+            st.hide_work = self.hide_work;
         }
         self.sync_slash(st);
         // 키를 묶은 플러그인이 없으면(조작 플러그인 없이 화면 묶음만, `--no-keymap`) 안내 키·키맵 목록은 엔진의 내장 키맵 그대로
@@ -967,7 +967,7 @@ impl PluginHost {
     }
 
     /// 다시 읽은 호스트가 옛 호스트의 콜백 번호를 이어 센다: 옛 Lua 상태가 걸어 둔 동작·fetch의 답이 뒤에서 와도 새 콜백에 닿지 않게
-    /// 켠 뒤 처음 한 번만 하는 것(`hide_tools`를 엔진에 두기)도 다시 하지 않는다: 사용자가 바꾼 도구 숨기기가 다시 읽어도 그대로
+    /// 켠 뒤 처음 한 번만 하는 것(`hide_work`를 엔진에 두기)도 다시 하지 않는다: 사용자가 바꾼 작업 과정 숨김이 다시 읽어도 그대로
     pub fn continue_ids_from(&mut self, old: &PluginHost) {
         let n = old.reg.borrow().next_cb;
         let mut r = self.reg.borrow_mut();
@@ -3593,7 +3593,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("builtin_keys", true)?;
     opt.set("timeoutlen", TIMEOUTLEN_MS)?;
     opt.set("transcript_padding_top", DEFAULT_TRANSCRIPT_PAD_TOP)?;
-    opt.set("hide_tools", false)?;
+    opt.set("hide_work", false)?;
     opt.set("buffer_follow", "replace")?;
     opt.set("buffer_subs", false)?;
     opt.set("canvas_open", "notify")?;
@@ -4841,7 +4841,7 @@ mod tests {
         assert_eq!(press(&mut h, &mut st, "$gx"), vec![], "링크 밖 (끝)");
     }
 
-    /// 본문 접기: zo 한 단계씩, zC 다 접기, zA, zR zM 모든 블록, zj zk [z ]z, zv
+    /// 본문 접기: zo 한 단계씩, zC 다 접기(작업 과정도), zA, zR zM 모든 블록, zj zk [z ]z, zv
     #[test]
     fn nvim_fold_keys() {
         use crate::model::{Item, ToolItem};
@@ -4869,6 +4869,9 @@ mod tests {
         assert_eq!(fold(&st, 1), (false, true), "zo: 30줄 → 전부");
         press(&mut h, &mut st, "zC");
         assert_eq!(fold(&st, 1), (true, false), "zC: 다 접기");
+        assert!(matches!(st.work_cover()[1], crate::model::Cover::Head(1)), "zC: 그 블록이 든 작업 과정도 접는다");
+        press(&mut h, &mut st, "zA");
+        assert!(st.work_cover()[1] == crate::model::Cover::Shown && fold(&st, 1) == (true, false), "접힌 작업 과정 줄의 zA는 그 작업 과정을 편다");
         press(&mut h, &mut st, "zA");
         assert_eq!(fold(&st, 1), (false, true), "zA: 접혔으면 전부");
         press(&mut h, &mut st, "zA");
@@ -4903,6 +4906,8 @@ mod tests {
         assert_eq!(st.selected, 3, "[[: 앞 블록");
         // 블록 글이 한글로 끝나면 ]z zk가 글자 가운데를 가리켜 죽었다
         st.transcript.items = crate::tracked::TrackedVec::from(vec![user("질문"), Item::Thought { text: "생각 중".into(), message_id: None, open: false, collapsed: true }, user("둘째")]);
+        // (seq 없이 넣은 블록의 열쇠는 번호라 앞 블록들에서 zM으로 접은 작업 과정이 남지 않게)
+        st.transcript.work = Default::default();
         crate::view::screen(&mut st, 60, 80);
         press(&mut h, &mut st, "gg");
         crate::view::screen(&mut st, 60, 80);
@@ -4940,7 +4945,6 @@ mod tests {
                 raw_output: None,
                 images: vec![],
                 children: vec![],
-                revealed: false,
             }),
             end(),
             user("둘째 질문"),
@@ -8206,20 +8210,20 @@ error('x')
     }
 
     #[test]
-    fn hide_tools_option_applies_once_at_first_start() {
-        // porchr#9: 처음 띄울 때만 정하고, 그 뒤로는 transcript.toggle_tools가 바꾼 값이 세션을 바꿔도 간다
-        let mut h = plugin_src("porchr.opt.hide_tools = true porchr.mode.define('n', {})").unwrap();
+    fn hide_work_option_applies_once_at_first_start() {
+        // porchr#62: 처음 띄울 때만 정하고, 그 뒤로는 transcript.toggle_work가 바꾼 값이 세션을 바꿔도 간다
+        let mut h = plugin_src("porchr.opt.hide_work = true porchr.mode.define('n', {})").unwrap();
         let mut st = state();
         h.start(&mut st);
-        assert!(st.hide_tools, "true면 숨긴 채로 시작");
-        st.handle(crate::keymap::Action::TranscriptToggleTools);
-        assert!(!st.hide_tools);
+        assert!(st.hide_work, "true면 숨긴 채로 시작");
+        st.handle(crate::keymap::Action::TranscriptToggleWork);
+        assert!(!st.hide_work);
         h.start(&mut st);
-        assert!(!st.hide_tools, "세션을 바꿔 다시 시작해도 옵션이 덮지 않는다");
+        assert!(!st.hide_work, "세션을 바꿔 다시 시작해도 옵션이 덮지 않는다");
         let mut h = plugin_src("porchr.mode.define('n', {})").unwrap();
         let mut st = state();
         h.start(&mut st);
-        assert!(!st.hide_tools, "기본은 꺼짐");
+        assert!(!st.hide_work, "기본은 꺼짐");
     }
 
     /// 캔버스 띄우기 옵션 (porchr#47): 기본은 notify·right, 읽은 값, 모르는 값은 기본, 세션을 바꿔도 (canvas 상태는 가져간다)
@@ -8318,7 +8322,7 @@ error('x')
     }
 
     /// 다시 읽어도 떠 있는 엔진 창의 막기는 그대로: 플러그인·타이머가 연 처음 실행 창의 보인 뒤 잠깐, 창 번호는 이어 센다,
-    /// 사용자가 켠 도구 숨기기도 그대로. 조작 고르기 뒤에 이어 여는 권한 모드 쪽도 보인 뒤 잠깐 막는다
+    /// 사용자가 켠 작업 과정 숨김도 그대로. 조작 고르기 뒤에 이어 여는 권한 모드 쪽도 보인 뒤 잠깐 막는다
     #[test]
     fn reload_keeps_the_guards_of_open_engine_windows() {
         porchr_client::lang::pin(porchr_proto::Lang::Ko);
@@ -8326,7 +8330,7 @@ error('x')
         let mut old = plugin_src(src).unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
         old.start(&mut st);
-        st.hide_tools = true;
+        st.hide_work = true;
         st.setup_gate.borrow_mut().settle = Duration::from_secs(60);
         st.setup_show(crate::setup::tests::info(None), false, false);
         let id = st.setup.id;
@@ -8341,7 +8345,7 @@ error('x')
         crate::view::screen(&mut st, 100, 40);
         assert!(st.setup_gate.borrow_mut().may_answer(id, true).is_err(), "다시 읽은 뒤에도 보인 뒤 잠깐은 막는다");
         assert!(st.setup_gate.borrow_mut().open(false) > id, "창 번호는 이어 센다");
-        assert!(st.hide_tools, "사용자가 켠 도구 숨기기는 그대로");
+        assert!(st.hide_work, "사용자가 켠 작업 과정 숨김은 그대로");
         // 조작 고르기 뒤에 이어 여는 권한 모드 쪽: 켤 때의 처음 실행이어도 보인 뒤 잠깐
         st.setup.close();
         st.setup_show_chained(crate::setup::tests::info(None));

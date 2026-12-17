@@ -2239,7 +2239,8 @@ export PORCHR_STATE_DIR="$STATE_BEFORE_UD"
 
 # --- 대화 창 모양 (porchr#8·porchr#9·porchr-ui#8): 진행 줄은 설정 lang = "ko"여도 영어 하나 `✻ Writing… (Ns · ↓ N tokens) · <키> to stop`
 #     (토큰은 코어 turnChars ÷ 4), 본문과 진행 줄 사이 빈 줄, 턴 끝 줄 `✻ Worked for Ns · done H:MM AM`(흐린 회색 246), 사용자 글 `❯ `와
-#     줄 끝까지 바탕 237(terminal 테마), porchr-nvim <leader>ut로 끝난 도구 블록을 자리 줄 `⋯ 도구 2 숨김`으로 숨기고 다시 보이기 ---
+#     줄 끝까지 바탕 237(terminal 테마). 작업 과정(porchr#62): porchr-nvim zc로 한 줄 `⋯ 작업 과정 · 도구 2 · …`로 접고 Enter로 펴고,
+#     <leader>ut로 줄 없이 숨기고(턴 끝 줄·마지막 글은 남는다) 다시 보이기 ---
 "$BIN" stop > /dev/null
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.05
@@ -2274,15 +2275,27 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/subagent_image.jsonl" PORCHR_F
 UE2="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$UE2" "서브에이전트로 txt 파일을 읽어 줘" --wait > /dev/null
 ui "$UE2" --plugin "'$NVIM'"
-wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (도구 숨기기)"
-wait_for "↳ 서브에이전트" || fail "끝난 도구 블록이 보인다 (서브에이전트 블록)"
-keys Space; text "ut"; wait_for "⋯ 도구 2 숨김" || fail "<leader>ut: 이어진 끝난 도구 둘(Agent·Read)이 자리 줄 하나"
-has "↳ 서브에이전트" && fail "숨기면 도구 블록 줄이 없다"
-has "I opened dot.png" || fail "에이전트 글은 그대로"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (작업 과정)"
+wait_for "↳ 서브에이전트" || fail "처음은 펼침: 작업 과정의 도구 블록이 보인다 (서브에이전트 블록)"
+has "작업 과정 ·" && fail "처음은 접힌 줄이 없다"
+# 대화 창 맨 아래(턴 끝 줄)에서 [[ 둘: 마지막 글 → 작업 과정의 마지막 블록(생각)
+keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창 (턴 끝 줄)"
+text "[["; wait_for "▌ I opened dot.png" || fail "[[: 마지막 글은 작업 과정 밖"
+text "[["; wait_for "▌ ▸ 생각" || fail "[[: 작업 과정의 마지막 블록 (생각)"
+text "zc"; wait_for "▌ ⋯ 작업 과정 · 도구 2 · 생각 2" || fail "zc: 이미 접힌 블록이면 작업 과정을 한 줄로 접고 커서는 그 줄"
+has "↳ 서브에이전트" && fail "접으면 작업 과정의 블록 줄이 없다"
+has "I opened dot.png" || fail "접어도 마지막 글은 그대로"
+keys Enter; wait_for "↳ 서브에이전트" || fail "접힌 줄에서 Enter: 작업 과정을 편다"
+has "작업 과정 ·" && fail "펴면 접힌 줄이 없다"
+keys C-j; keys Space; text "ut"; wait_for_gone "↳ 서브에이전트" || fail "<leader>ut: 작업 과정을 줄 없이 숨긴다"
+wait_for "작업 과정 숨김" || fail "<leader>ut 알림"
+has "⋯ 작업 과정" && fail "숨기면 자리 줄도 없다"
+has "▸ 생각" && fail "숨기면 생각 블록도 없다"
+has "I opened dot.png" || fail "숨겨도 마지막 글은 그대로"
+has "$TE" || fail "숨겨도 턴 끝 줄은 남는다"
 keys Space; text "ut"; wait_for "↳ 서브에이전트" || fail "<leader>ut 다시: 그대로 돌아온다"
-has "도구 2 숨김" && fail "다시 누르면 자리 줄이 없다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "도구 블록 숨기기: <leader>ut로 끝난 도구를 자리 줄 하나로, 다시 누르면 그대로"
+pass "작업 과정: zc로 한 줄로 접고 Enter로 펴고, <leader>ut로 줄 없이 숨기고(턴 끝 줄·마지막 글은 남는다) 다시 누르면 그대로"
 
 # --- 세션 표시 (porchr-ui#9·porchr#10·porchr-ui#7): 머리줄 오른쪽 `⏵⏵ auto · <세션 id 8자, 흐리게> · idle · <이름>` (글 "권한" 없음, 이름이 없으면
 #     이름 칸이 비고 id는 한 번), 모드 글리프·이름은 Claude Code 2.1.327 모드 줄 색(terminal 테마 256색: auto 220, acceptEdits 147, plan 73, default 246),
@@ -2746,8 +2759,8 @@ has "↳ 서브에이전트" && fail "tool_summary 고리가 돌려준 줄이 �
 keys C-q; wait_for "\[ui 끝남\]"
 ui "$SDC" --plugin "'$NVIM'" --plugin "'$DECOR'"
 wait_for "== END end_turn" || fail "porchr-nvim과 같이 읽어도 꾸미기 고리"
-keys Space; text "ut"; wait_for "~~ 2 hidden ~~" || fail "fold_summary 고리: 숨긴 도구 자리 줄"
-has "도구 2 숨김" && fail "fold_summary 고리가 돌려준 글이 엔진 기본 글 대신"
+keys C-k; text "zM"; wait_for "~~ work [0-9]* · tools 2 · thoughts 2 · messages 0 · others [0-9]* ~~" || fail "fold_summary 고리: 접힌 작업 과정 줄 (블록 수·종류별 수)"
+has "작업 과정 ·" && fail "fold_summary 고리가 돌려준 글이 엔진 기본 글 대신"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO"'[ui]\ndisable = ["porchr-code.transcript"]\n' > "$PORCHR_CONFIG"
 ui "$SDC" --no-keymap

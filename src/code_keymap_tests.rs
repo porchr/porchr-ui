@@ -113,6 +113,46 @@ fn ctrl_o_transcript_and_the_ctrl_x_group() {
     assert_eq!(t.st.input.text(), "zㅎ", "묶음에 없으면 그 키는 혼자 다시 (입력창에서는 한글 그대로)");
 }
 
+/// 작업 과정(porchr#62)은 normal 조작에서도 같은 블록 키: 대화 창 ←(block.close)는 이미 접힌 블록이면 그 작업 과정을 한 줄로 접고, 그 줄의
+/// Enter·→는 편다, Ctrl+E는 모든 작업 과정도 접고 편다, Ctrl+X t는 숨김
+#[test]
+fn normal_keys_fold_and_hide_work() {
+    let mut st = state();
+    let tool = serde_json::from_value::<porchr_proto::EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "t1", "title": "읽기", "status": "completed"}})).unwrap();
+    for (seq, b) in [
+        porchr_proto::EventBody::UserMessageChunk(porchr_proto::ContentChunk::text("질문", Some("u1".into()))),
+        tool,
+        porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text("답 글", Some("m1".into()))),
+        porchr_proto::EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        st.apply_event(&crate::model::tests::raw(seq as u64 + 1, b));
+    }
+    let mut t = normal(st);
+    let folded = |t: &T| t.st.transcript.work.folded(t.st.transcript.block_key(1));
+    t.press("<C-o>");
+    t.st.selected = 1;
+    t.press("<Left>");
+    assert!(folded(&t) && t.st.selected == 1, "←: 접힌 도구 블록이면 작업 과정을 접는다");
+    let scr = t.frame();
+    assert!(scr.contains("⋯ 작업 과정 · 도구 1"), "{scr}");
+    t.press("<CR>");
+    assert!(!folded(&t), "접힌 줄의 Enter는 편다");
+    t.press("<Left>");
+    t.press("<Right>");
+    assert!(!folded(&t), "접힌 줄의 →도 편다");
+    t.press("<C-e>");
+    assert!(!folded(&t), "Ctrl+E 처음은 모두 펴기");
+    t.press("<C-e>");
+    assert!(folded(&t), "Ctrl+E 다시면 모든 블록과 작업 과정을 접는다");
+    t.press("<C-x>t");
+    assert!(t.st.hide_work, "Ctrl+X t 작업 과정 숨김");
+    let scr = t.frame();
+    assert!(!scr.contains("작업 과정 ·") && scr.contains("답 글"), "{scr}");
+}
+
 /// 트리(Ctrl+T)는 화면 플러그인의 normal 모양 키: 창 안 글자 키, 한글 자모도, q 닫기, Esc 입력창
 #[test]
 fn the_tree_has_normal_keys() {

@@ -286,7 +286,7 @@ pub struct Cmdline {
     pub hist: Option<(usize, String)>,
     /// 치는 동안 찾은 곳 때문에 펴 둔 블록 (그만두거나 다른 곳으로 가면 다시 접는다)
     /// 치는 동안 편 블록과 펴기 전 접힘 단계 (그만두면 되돌린다)
-    pub opened: Option<(usize, crate::model::Fold)>,
+    pub opened: Option<crate::model::Opened>,
     /// 치는 동안의 결과 (찾기 줄 오른쪽)
     pub found: Option<Found>,
     /// 연산자 뒤에 연 찾기 줄 (`d/글<CR>`): Enter면 찾은 곳까지 그 연산자

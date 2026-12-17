@@ -482,12 +482,36 @@ view.auto_why_failed:
 view.auto_why_unknown:
   en: "unknown reason"
   ko: "모르는 까닭"
-view.tools_hidden_one:
-  en: "1 tool hidden"
-  ko: "도구 1 숨김"
-view.tools_hidden:
-  en: "%{n} tools hidden"
-  ko: "도구 %{n} 숨김"
+view.work:
+  en: "Work"
+  ko: "작업 과정"
+view.work_tools_one:
+  en: "1 tool"
+  ko: "도구 1"
+view.work_tools:
+  en: "%{n} tools"
+  ko: "도구 %{n}"
+view.work_thoughts_one:
+  en: "1 thought"
+  ko: "생각 1"
+view.work_thoughts:
+  en: "%{n} thoughts"
+  ko: "생각 %{n}"
+view.work_messages_one:
+  en: "1 message"
+  ko: "글 1"
+view.work_messages:
+  en: "%{n} messages"
+  ko: "글 %{n}"
+view.work_others_one:
+  en: "1 other"
+  ko: "기타 1"
+view.work_others:
+  en: "%{n} others"
+  ko: "기타 %{n}"
+view.work_running:
+  en: "running"
+  ko: "진행 중"
 view.setup_keymap_title:
   en: " First run · Controls "
   ko: " 처음 실행 · 조작 "

@@ -99,8 +99,8 @@ mod tests {
         assert!(scr.contains("새로 온 글"), "{scr}");
         // 폭
         step(&mut s, "폭", &|_| {}, 90);
-        // 도구 블록 숨기기
-        let scr = step(&mut s, "도구 숨기기", &|s| s.hide_tools = true, 90);
+        // 작업 과정 숨김
+        let scr = step(&mut s, "작업 과정 숨김", &|s| s.hide_work = true, 90);
         assert!(!scr.contains("다 끝났다"), "{scr}");
         // 테마·이름표 (색이 바뀐다)
         let red = crate::theme::HlDef { link: None, style: ratatui::style::Style::new().fg(ratatui::style::Color::Red) };

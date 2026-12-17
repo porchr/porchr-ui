@@ -6,12 +6,13 @@ use crate::body::Body;
 use crate::edit::{Cmd, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Bind, KeyResult, WinName};
-use crate::model::{Ask, Item, Transcript};
+use crate::model::{Ask, Cover, Item, Transcript};
 use crate::overlay::{Confirm, ConfirmOutcome, WhichKey};
 use crate::sessions::Sessions;
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// 알림 창에 떠 있는 시간
@@ -340,9 +341,9 @@ pub struct UiState {
     pub input_shown: bool,
     /// 대화 창 맨 위 빈 줄 수 (플러그인 `porchr.opt.transcript_padding_top`, 0~3, 기본 1). 트리는 그대로 위 끝까지
     pub transcript_pad_top: u16,
-    /// 끝난 도구 블록을 숨기나 (`transcript.toggle_tools`, porchr#9). 그 porchr-ui 전체: 세션을 바꿔도 그대로다.
-    /// 플러그인 `porchr.opt.hide_tools = true`면 켠 채로 시작한다
-    pub hide_tools: bool,
+    /// 작업 과정(Work)을 숨기나 (`transcript.toggle_work`, porchr#62). 그 porchr-ui 전체: 세션을 바꿔도 그대로다.
+    /// 플러그인 `porchr.opt.hide_work = true`면 켠 채로 시작한다
+    pub hide_work: bool,
     /// `porchr.opt.buffer_follow = "append"`: `/clear`·흐름 넘기기로 이어진 새 세션이 옛 세션을 목록에 남기고 끝에 든다 (기본 "replace": 그 자리를
     /// 새 세션이 갖는다, porchr#46)
     pub buffer_follow_append: bool,
@@ -554,7 +555,7 @@ impl UiState {
             cursor_shape: CursorShape::Default,
             input_shown: true,
             transcript_pad_top: crate::plugin::DEFAULT_TRANSCRIPT_PAD_TOP,
-            hide_tools: false,
+            hide_work: false,
             buffer_follow_append: false,
             buffer_subs: false,
             history: vec![],
@@ -991,13 +992,19 @@ impl UiState {
         effect
     }
 
-    /// 본문 접기 (vim `zo` `zC` `zA` `zR` `zM` `zj` `zk` `[z` `]z` `zv`): 블록 하나가 접기 하나다.
-    /// 도구 블록은 접힘 → 앞 30줄 → 전부 세 단계라 `zo`는 한 단계씩 (`zc`의 거꾸로), `zC`는 접힘까지, `zA`는 전부 ↔ 접힘.
-    /// `zR` `zM`은 모든 블록. `zj` `zk`는 다음 접는 블록 처음·앞 접는 블록 끝, `[z` `]z`는 펼친 접는 블록의 처음·끝
+    /// 본문 접기 (vim `zo` `zC` `zA` `zR` `zM` `zj` `zk` `[z` `]z` `zv`): 블록 하나가 접기 하나고, 작업 과정(Work)이 그 바깥 접기다.
+    /// 도구 블록은 접힘 → 앞 30줄 → 전부 세 단계라 `zo`는 한 단계씩 (`zc`의 거꾸로), `zC`는 접힘까지(Work도 접는다), `zA`는 전부 ↔ 접힘.
+    /// `zR` `zM`은 모든 블록과 모든 Work. `zj` `zk`는 다음 접는 블록(접힌 Work 줄도) 처음·앞 접는 블록 끝, `[z` `]z`는 펼친 접는 블록의 처음·끝
     fn fold_action(&mut self, a: Action, count: Option<usize>) {
         let n = count.unwrap_or(1).max(1);
         let cur = self.selected;
-        let cover = self.tool_cover();
+        let cover = self.work_cover();
+        // 모든 Work 접기·펴기 (zM zR)
+        let every_work = match a {
+            Action::BlockOpenEvery => self.fold_every_work(false),
+            Action::BlockCloseEvery => self.fold_every_work(true),
+            _ => false,
+        };
         let items = &mut self.transcript.items;
         if cur >= items.len() {
             return;
@@ -1018,12 +1025,12 @@ impl UiState {
             }
             _ => false,
         };
-        let open_here = items[cur].foldable() && !items[cur].collapsed();
+        let open_here = items[cur].foldable() && !items[cur].collapsed() && cover.get(cur) == Some(&Cover::Shown);
         let target = match a {
             Action::BlockNextFold | Action::BlockPrevFold => {
                 let mut i = cur;
                 for _ in 0..n {
-                    let fold_at = |j: &usize| items[*j].foldable() && cover[*j] != crate::model::Cover::Covered;
+                    let fold_at = |j: &usize| matches!(cover[*j], Cover::Head(_)) || (cover[*j] == Cover::Shown && items[*j].foldable());
                     let found = if a == Action::BlockNextFold { (i + 1..items.len()).find(fold_at) } else { (0..i).rev().find(fold_at) };
                     match found {
                         Some(j) => i = j,
@@ -1039,6 +1046,13 @@ impl UiState {
         if changed && self.body_cursor() {
             // 블록 글이 바뀌니 커서는 그 블록 처음으로 (za zO zc와 같다)
             self.body.goto_item(cur);
+        }
+        // zC: 그 블록이 든 Work도 접는다 (커서는 접힌 줄로)
+        if a == Action::BlockCloseAll {
+            self.close_work_at(cur);
+        }
+        if every_work {
+            self.settle_cover();
         }
         if let Some((i, end)) = target {
             if !self.body_cursor() {
@@ -1057,9 +1071,9 @@ impl UiState {
     /// 블록 원문 복사 (`block.yank`): 에이전트 글은 Markdown, 사용자 글은 보낸 글, 도구는 명령·결과 전체. 그 밖의 블록은 보이는 글
     fn block_yank(&mut self) -> Option<Effect> {
         let item = self.transcript.items.get(self.selected)?;
-        // 숨긴 도구 블록의 자리 줄(porchr#9)이면 숨긴 블록들의 원문을 다 이어서
-        let text = match self.tool_cover().get(self.selected) {
-            Some(crate::model::Cover::Head(k)) => {
+        // 접힌 작업 과정(Work) 줄이면 그 Work 블록들의 원문을 다 이어서
+        let text = match self.work_cover().get(self.selected) {
+            Some(Cover::Head(k)) => {
                 let srcs: Vec<String> = self.transcript.items.iter().skip(self.selected).take(*k).filter_map(|it| crate::view::item_source(it, &self.cwd)).collect();
                 Some(srcs.join("\n")).filter(|t| !t.is_empty())
             }
@@ -1305,7 +1319,7 @@ impl UiState {
         st.history = std::mem::take(&mut self.history);
         st.notice = self.notice.take();
         st.transcript_pad_top = self.transcript_pad_top;
-        st.hide_tools = self.hide_tools;
+        st.hide_work = self.hide_work;
         st.buffer_follow_append = self.buffer_follow_append;
         st.buffer_subs = self.buffer_subs;
         st.hyperlinks = self.hyperlinks.clone();
@@ -2332,56 +2346,88 @@ impl UiState {
         }
     }
 
-    /// 도구 블록 숨기기에서 블록마다 어떻게 보이나 (porchr#9)
-    pub fn tool_cover(&self) -> Vec<crate::model::Cover> {
-        let running: Vec<&str> = self.transcript.status.background_tasks.iter().filter_map(|t| t.tool_call_id.as_deref()).collect();
-        crate::model::tool_cover(&self.transcript.items, self.hide_tools, &running)
+    /// Work 범위와 블록마다 덮개 (그리기·키마다 여러 번 센다: 대화 글에 담아 둔 것, [`Transcript::work_layout`])
+    fn work_layout(&self) -> (Rc<Vec<std::ops::Range<usize>>>, Rc<Vec<Cover>>) {
+        self.transcript.work_layout(self.hide_work)
     }
 
-    /// 블록 i가 숨어 있나 (자리 줄의 맨 앞 블록이거나 그 뒤로 덮였다)
+    /// 작업 과정(Work) 보기에서 블록마다 어떻게 보이나 (porchr#62)
+    pub fn work_cover(&self) -> Rc<Vec<Cover>> {
+        self.work_layout().1
+    }
+
+    /// 블록 i가 든 Work의 범위
+    pub fn work_of(&self, i: usize) -> Option<std::ops::Range<usize>> {
+        let spans = self.work_layout().0;
+        let k = spans.partition_point(|r| r.end <= i);
+        spans.get(k).filter(|r| r.contains(&i)).cloned()
+    }
+
+    /// 도는 턴의 마지막 Work의 첫 블록: 턴이 도는 중이고 그 Work 뒤에 턴 끝 줄이 없다 (접힌 줄의 "진행 중")
+    pub(crate) fn running_work(&self) -> Option<usize> {
+        if !self.transcript.status.state.is_some_and(|s| s.in_turn()) {
+            return None;
+        }
+        let spans = self.work_layout().0;
+        let last = spans.last()?;
+        let ended = self.transcript.items.get(last.end..).is_some_and(|rest| rest.iter().any(|it| matches!(it, Item::TurnEnd { .. })));
+        (!ended).then_some(last.start)
+    }
+
+    /// 블록 i의 줄이 그대로 보이지 않나 (접힌 Work 줄의 첫 블록이거나, 그 뒤로 덮였거나, 숨긴 Work)
     pub fn is_hidden(&self, i: usize) -> bool {
-        self.tool_cover().get(i).is_some_and(|c| *c != crate::model::Cover::Shown)
+        self.work_cover().get(i).is_some_and(|c| *c != Cover::Shown)
     }
 
-    /// 블록 i로 뛰기 전에: 숨긴 도구 블록이면 그 블록만 보이게 한다 (플러그인의 `transcript.jump`·백그라운드 작업 블록·세션 찾기 결과로 갈 때,
-    /// 원문을 보러 가는 길이다). 바뀌었으면 본문을 다시 만든다
-    pub(crate) fn reveal_block(&mut self, i: usize) {
+    /// 블록 i가 든 Work를 보이게 한다: 접혔으면 펴고, 숨김 동안이면 그 Work만 보인다. 바뀌었으면 true
+    pub(crate) fn show_work_at(&mut self, i: usize) -> bool {
         if !self.is_hidden(i) {
-            return;
+            return false;
         }
-        if let Some(Item::Tool(t)) = self.transcript.items.get_mut(i) {
-            t.revealed = true;
+        let Some(r) = self.work_of(i) else { return false };
+        let key = self.transcript.block_key(r.start);
+        let (reveal, unfold) = (self.hide_work && !self.transcript.work.revealed(key), self.transcript.work.folded(key));
+        if !reveal && !unfold {
+            return false;
         }
-        crate::view::rebuild_body(self);
+        let w = &mut *self.transcript.work;
+        w.set_revealed(key, reveal || w.revealed(key));
+        w.set_folded(key, false);
+        true
     }
 
-    /// k번째(0부터) 보이는 블록 (숫자 `G`·`gg`: 자리 줄은 한 블록)
+    /// 블록 i로 뛰기 전에: 접힌·숨긴 Work 안이면 그 Work를 보이게 한다 (플러그인의 `transcript.jump`·백그라운드 작업 블록·세션 찾기 결과로 갈
+    /// 때, 원문을 보러 가는 길이다). 바뀌었으면 본문을 다시 만든다
+    pub(crate) fn reveal_block(&mut self, i: usize) {
+        if self.show_work_at(i) {
+            crate::view::rebuild_body(self);
+        }
+    }
+
+    /// k번째(0부터) 보이는 블록 (숫자 `G`·`gg`: 접힌 Work 줄은 한 블록, 숨긴 Work는 없다)
     fn nth_shown(&self, k: usize) -> usize {
-        let cover = self.tool_cover();
-        let shown: Vec<usize> = (0..cover.len()).filter(|&j| cover[j] != crate::model::Cover::Covered).collect();
+        let cover = self.work_cover();
+        let shown: Vec<usize> = (0..cover.len()).filter(|&j| cover[j].has_rows()).collect();
         shown.get(k).or(shown.last()).copied().unwrap_or(0)
     }
 
-    /// 블록 i가 숨긴 블록의 둘째부터라 줄이 없으면 그 자리 줄의 블록(이어진 숨긴 블록의 맨 앞)
+    /// 블록 i에 줄이 없으면 줄이 있는 블록: 접힌 Work의 둘째부터는 그 접힌 줄, 숨긴 Work는 그 앞(없으면 뒤) 보이는 블록
     fn shown_block(&self, i: usize) -> usize {
-        let cover = self.tool_cover();
+        let cover = self.work_cover();
         // 블록이 하나도 없는 대화 창 (새 세션에서 블록 이동): 그대로 (빈 목록의 [0]을 읽지 않게)
         if cover.is_empty() {
             return i;
         }
-        (0..=i.min(cover.len() - 1)).rev().find(|&j| cover[j] != crate::model::Cover::Covered).unwrap_or(i)
+        let i = i.min(cover.len() - 1);
+        (0..=i).rev().find(|&j| cover[j].has_rows()).or_else(|| (i + 1..cover.len()).find(|&j| cover[j].has_rows())).unwrap_or(i)
     }
 
-    /// 보이는 블록으로 n번 (`j` `k` 블록 이동): 숨긴 블록은 자리 줄 하나로 센다 (porchr#9). 끝이면 거기서 멈춘다
+    /// 보이는 블록으로 n번 (`j` `k` 블록 이동): 접힌 Work는 한 블록, 숨긴 Work는 없는 블록으로 센다. 끝이면 거기서 멈춘다
     fn block_step_shown(&self, from: usize, delta: isize) -> isize {
-        let cover = self.tool_cover();
+        let cover = self.work_cover();
         let mut at = self.shown_block(from);
         for _ in 0..delta.unsigned_abs() {
-            let next = if delta > 0 {
-                (at + 1..cover.len()).find(|&j| cover[j] != crate::model::Cover::Covered)
-            } else {
-                (0..at).rev().find(|&j| cover[j] != crate::model::Cover::Covered)
-            };
+            let next = if delta > 0 { (at + 1..cover.len()).find(|&j| cover[j].has_rows()) } else { (0..at).rev().find(|&j| cover[j].has_rows()) };
             match next {
                 Some(j) => at = j,
                 None => break,
@@ -2390,40 +2436,64 @@ impl UiState {
         at as isize
     }
 
-    /// 끝난 도구 블록 숨기기를 켜고 끈다 (`transcript.toggle_tools`, porchr#9). 찾기·자리 줄로 편 블록도 다시 숨는다
-    fn toggle_tools(&mut self) {
-        self.hide_tools = !self.hide_tools;
-        for it in &mut self.transcript.items {
-            if let Item::Tool(t) = it {
-                t.revealed = false;
-            }
-        }
+    /// 덮개가 바뀐 뒤: 본문을 다시 만들고, 고른 블록과 글자 커서가 그대로 보이지 않는 블록에 있었으면 그 줄이 있는 블록으로 (접힌 Work면 접힌 줄).
+    /// 그대로 보이는 블록 안 커서 자리는 지킨다 (canvas window에 포커스가 있으면 대화 창의 본문 버퍼는 바꿔 둔 것이다: 글자 커서는 그대로)
+    fn settle_cover(&mut self) {
         self.selected = self.shown_block(self.selected);
-        // 글자 커서가 있던 블록이 그대로 보이면 그 자리에 둔다 (본문을 다시 만들 때 블록 안 자리를 지킨다). 숨었으면 자리 줄로
-        // (canvas window에 포커스가 있으면 대화 창의 본문 버퍼는 바꿔 둔 것이다: 글자 커서는 그대로)
         let cursor_item = (self.transcript_cursor() && !self.body.is_empty()).then(|| self.body.item_of(self.body.cursor()));
         crate::view::rebuild_body(self);
         if let Some(i) = cursor_item.filter(|&i| self.is_hidden(i)) {
             self.body.goto_item(self.shown_block(i));
         }
-        self.notify(if self.hide_tools { t!("state.tools_hidden") } else { t!("state.tools_shown") });
     }
 
-    /// 자리 줄(이어진 숨긴 블록 n개)을 편다: 그 블록들은 숨기기를 끌 때까지 보인다 (porchr#9)
-    fn reveal_run(&mut self, head: usize, n: usize) {
-        // 그 블록들만 새 판으로 (대화 창이 다른 블록의 줄은 다시 쓴다)
-        self.transcript.items.update_where(
-            |i, it| (head..head + n).contains(&i) && matches!(it, Item::Tool(_)),
-            |it| {
-                if let Item::Tool(t) = it {
-                    t.revealed = true;
-                }
-            },
-        );
+    /// 작업 과정 숨김을 켜고 끈다 (`transcript.toggle_work`, porchr#62). 숨김 동안 찾기·뛰기로 편 Work도 다시 숨는다. 끄면 Work마다 펼침·접힘이
+    /// 그대로 돌아온다
+    fn toggle_work(&mut self) {
+        self.hide_work = !self.hide_work;
+        self.transcript.work.clear_revealed();
+        self.settle_cover();
+        self.notify(if self.hide_work { t!("state.work_hidden") } else { t!("state.work_shown") });
+    }
+
+    /// 접힌 Work 줄(Work의 첫 블록 `head`)을 편다
+    fn open_work(&mut self, head: usize) {
+        let key = self.transcript.block_key(head);
+        self.transcript.work.set_folded(key, false);
         crate::view::rebuild_body(self);
         if self.transcript_cursor() && !self.body.is_empty() {
             self.body.goto_item(head);
         }
+    }
+
+    /// 블록 i가 든 편 Work를 접는다: 고른 블록·커서는 접힌 줄로. 접었으면 true
+    fn close_work_at(&mut self, i: usize) -> bool {
+        let Some(r) = self.work_of(i) else { return false };
+        let key = self.transcript.block_key(r.start);
+        if self.transcript.work.folded(key) {
+            return false;
+        }
+        self.transcript.work.set_folded(key, true);
+        self.selected = r.start;
+        crate::view::rebuild_body(self);
+        if self.transcript_cursor() && !self.body.is_empty() {
+            self.body.goto_item(r.start);
+        }
+        true
+    }
+
+    /// 모든 Work를 접거나 편다 (zM zR). 바뀐 것이 있으면 true (본문은 부른 쪽이 다시 만든다)
+    fn fold_every_work(&mut self, folded: bool) -> bool {
+        let spans = self.work_layout().0;
+        let keys: Vec<u64> = spans.iter().map(|r| self.transcript.block_key(r.start)).filter(|&k| self.transcript.work.folded(k) != folded).collect();
+        if keys.is_empty() {
+            return false;
+        }
+        let w = &mut *self.transcript.work;
+        for k in keys {
+            w.set_folded(k, folded);
+        }
+        true
     }
 
     pub fn handle(&mut self, a: Action) -> Option<Effect> {
@@ -2583,7 +2653,7 @@ impl UiState {
                 if self.focus != WinName::TRANSCRIPT => {}
             // 글자 커서 모드: 커서를 블록 처음으로. `block.prev`(porchr-nvim `[[`)는 블록 가운데면 먼저 그 블록 처음으로 (vim `[[`처럼)
             Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
-                // 숨긴 도구 블록(porchr#9)은 자리 줄 하나로 센다
+                // 접힌 작업 과정은 한 블록, 숨긴 작업 과정은 없는 블록으로 센다 (porchr#62)
                 let next = a == Action::BlockNext;
                 self.body_jump(|s| {
                     let cur = s.body.item_of(s.body.cursor());
@@ -2601,14 +2671,13 @@ impl UiState {
             Action::BlockLast => self.select(isize::MAX),
             Action::BlockPageUp => self.select(self.block_step_shown(self.selected, -5)),
             Action::BlockPageDown => self.select(self.block_step_shown(self.selected, 5)),
-            // 숨긴 도구 블록의 자리 줄 (porchr#9): 펴면 그 블록들이 보인다
+            // 접힌 작업 과정(Work) 줄 (porchr#62): 펴면 그 Work가 보인다. 접기는 할 것이 없다 (Work 바깥 접기가 없다)
             Action::BlockToggle | Action::BlockFull | Action::BlockOpen | Action::BlockToggleAll | Action::BlockReveal
-                if matches!(self.tool_cover().get(self.selected), Some(crate::model::Cover::Head(_))) =>
+                if matches!(self.work_cover().get(self.selected), Some(Cover::Head(_))) =>
             {
-                if let Some(crate::model::Cover::Head(k)) = self.tool_cover().get(self.selected).copied() {
-                    self.reveal_run(self.selected, k);
-                }
+                self.open_work(self.selected);
             }
+            Action::BlockClose | Action::BlockCloseAll if matches!(self.work_cover().get(self.selected), Some(Cover::Head(_))) => {}
             // 질문 밑 그림 줄 (블록 단위면 그림이 붙은 질문 블록): 화면 플러그인이 그 그림부터 보인다 (porchr#35)
             Action::BlockToggle if self.shown_image().is_some() => {
                 if let Some((item, k)) = self.shown_image() {
@@ -2630,16 +2699,19 @@ impl UiState {
                 return self.tool_session_target().map(Effect::SwitchSession);
             }
             Action::BlockToggle | Action::BlockFull | Action::BlockClose => {
-                if let Some(item) = self.transcript.items.get_mut(self.selected) {
-                    let changed = match a {
-                        Action::BlockFull => item.open_full(),
-                        Action::BlockClose => item.close_one(),
-                        _ => item.toggle(),
-                    };
-                    if changed && self.body_cursor() {
-                        // 블록 글이 바뀌니 커서는 그 블록 처음으로
-                        self.body.goto_item(self.selected);
+                let changed = self.transcript.items.get_mut(self.selected).map(|item| match a {
+                    Action::BlockFull => item.open_full(),
+                    Action::BlockClose => item.close_one(),
+                    _ => item.toggle(),
+                });
+                match changed {
+                    // 블록 글이 바뀌니 커서는 그 블록 처음으로
+                    Some(true) if self.body_cursor() => self.body.goto_item(self.selected),
+                    // zc: 그 블록이 이미 접혔거나 접을 수 없으면 그 블록이 든 Work를 접는다 (vim에서 접힌 접기의 zc가 바깥 접기를 접듯이)
+                    Some(false) if a == Action::BlockClose => {
+                        self.close_work_at(self.selected);
                     }
+                    _ => {}
                 }
             }
             Action::BlockYank => return self.block_yank(),
@@ -2689,7 +2761,7 @@ impl UiState {
             Action::UsageRefresh => return Some(Effect::LoadUsage),
             Action::PermissionModeNext => return Some(Effect::PermissionModeNext),
             Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
-            Action::TranscriptToggleTools => self.toggle_tools(),
+            Action::TranscriptToggleWork => self.toggle_work(),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),
                 None => self.notify(t!("state.no_waiting_session")),
@@ -3256,7 +3328,7 @@ mod tests {
             Action::BlockNext, Action::BlockPrev, Action::BlockFirst, Action::BlockLast, Action::BlockPageUp, Action::BlockPageDown,
             Action::BlockToggle, Action::BlockFull, Action::BlockClose, Action::BlockOpen, Action::BlockCloseAll, Action::BlockToggleAll,
             Action::BlockOpenEvery, Action::BlockCloseEvery, Action::BlockNextFold, Action::BlockPrevFold, Action::BlockFoldStart,
-            Action::BlockFoldEnd, Action::BlockReveal, Action::BlockYank, Action::TurnNext, Action::TurnPrev, Action::TranscriptToggleTools,
+            Action::BlockFoldEnd, Action::BlockReveal, Action::BlockYank, Action::TurnNext, Action::TurnPrev, Action::TranscriptToggleWork,
         ];
         for vi in [false, true] {
             let mut s = UiState::new("s".into(), "/".into(), None);
