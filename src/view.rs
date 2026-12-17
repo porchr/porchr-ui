@@ -7216,7 +7216,7 @@ pub(crate) mod tests {
             }
             s
         };
-        // 숨김: 그 앞의 보이는 블록 (그리기 전에도: 이벤트 뒤 바로 오는 키)
+        // 숨김: 그 앞의 보이는 블록. 그리기 전에 오는 키도 그 블록에서
         let mut s = start();
         s.hide_work = true;
         let _ = screen(&mut s, 80, 30);
@@ -7224,8 +7224,10 @@ pub(crate) mod tests {
         s.selected = 2;
         assert!(!s.is_hidden(2));
         push(&mut s, tool("b", "읽기 둘"));
-        assert_eq!(s.selected, 0, "숨긴 Work에 든 고른 블록은 앞의 보이는 블록으로");
-        assert!(screen(&mut s, 80, 30).contains("▌ ❯ 질문"));
+        s.handle(Action::BlockYank);
+        assert_eq!((s.selected, s.register.text.as_str()), (0, "질문\n"), "숨긴 Work에 든 고른 블록은 앞의 보이는 블록으로");
+        s.selected = 2;
+        assert!(screen(&mut s, 80, 30).contains("▌ ❯ 질문"), "그릴 때도");
         // 접힘: 그 접힌 줄로. Enter는 그 Work를 펴고, y는 그 Work 블록들의 원문
         let mut s = start();
         let k = s.transcript.block_key(1);
@@ -7234,8 +7236,8 @@ pub(crate) mod tests {
         s.focus = WinName::TRANSCRIPT;
         s.selected = 2;
         push(&mut s, tool("b", "읽기 둘"));
-        assert_eq!(s.selected, 1, "접힌 Work에 덮인 고른 블록은 그 접힌 줄로");
         s.handle(Action::BlockYank);
+        assert_eq!(s.selected, 1, "접힌 Work에 덮인 고른 블록은 그 접힌 줄로");
         assert!(s.register.text.contains("읽기 하나") && s.register.text.contains("지금까지 글"), "{:?}", s.register.text);
         s.handle(Action::BlockToggle);
         assert!(!s.transcript.work.folded(k), "Enter는 접힌 Work를 편다");

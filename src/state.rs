@@ -1125,10 +1125,7 @@ impl UiState {
     /// 이벤트 하나를 반영한다. 새 이벤트면 true (이미 본 seq면 false)
     pub fn apply_event(&mut self, ev: &RawEvent) -> bool {
         // canvas window에 포커스가 있어도 대화 글은 대화 창의 본문 버퍼에 (되감기가 본문 버퍼의 블록을 뺀다)
-        let applied = self.with_transcript_body(|s| s.apply_event_inner(ev));
-        // 고른 블록이 자라는 작업 과정에 들었으면 (그리기 전에 오는 키가 줄 없는 블록에 가지 않게)
-        self.keep_selected_shown();
-        applied
+        self.with_transcript_body(|s| s.apply_event_inner(ev))
     }
 
     fn apply_event_inner(&mut self, ev: &RawEvent) -> bool {
@@ -2430,8 +2427,8 @@ impl UiState {
     }
 
     /// 고른 블록이 줄 없는 블록이면 줄이 있는 블록으로: 접힌 Work면 그 접힌 줄, 숨긴 Work면 앞(없으면 뒤)의 보이는 블록. 도는 턴에서
-    /// 지금까지의 마지막 글을 고른 채 도구가 오면 그 글이 자라는 Work에 든다 (porchr#62): 이벤트 뒤·대화 창 줄을 만들 때(window마다)·다른
-    /// window의 보기를 가져올 때 부른다
+    /// 지금까지의 마지막 글을 고른 채 도구가 오면 그 글이 자라는 Work에 든다 (porchr#62): 대화 창의 동작을 받을 때·대화 창 줄을 만들 때
+    /// (window마다)·다른 window의 보기를 가져올 때 부른다. 이벤트마다 부르지 않는다 (덮개를 다시 세면 세션 받기가 이벤트 수 × 블록 수가 된다)
     pub(crate) fn keep_selected_shown(&mut self) {
         if self.work_cover().get(self.selected).is_some_and(|c| !c.has_rows()) {
             self.selected = self.shown_block(self.selected);
@@ -2548,6 +2545,10 @@ impl UiState {
     /// 다른 동작은 한 번만 한다 (`3 Space fn`이 세션을 셋 만들지 않게)
     pub fn handle_n(&mut self, a: Action, count: Option<usize>) -> Option<Effect> {
         let n = count.unwrap_or(1).max(1) as isize;
+        // 고른 블록이 그사이(그리기 전에 온 이벤트로) 자란 작업 과정에 들었으면 줄 있는 블록에서 (porchr#62)
+        if self.focus == WinName::TRANSCRIPT {
+            self.keep_selected_shown();
+        }
         // welcome 상태(세션이 없다): 지금 세션에 하는 동작은 알리기만 (글을 보내면 새 세션을 연다)
         if self.welcome() && needs_session(a) {
             self.notify(t!("canvas.no_session"));

@@ -251,9 +251,28 @@ mod tests {
         start.elapsed().as_secs_f64() * 1000.0 / n as f64
     }
 
+    /// 세션 받기: 이벤트를 받기만 하는 시간 (그리지 않는다). 숨김을 켜고도
+    fn receive_cost() {
+        for rounds in [12, 50, 200] {
+            let events = long_session_fresh_tools("long", rounds);
+            for hide in [false, true] {
+                let start = Instant::now();
+                let mut s = UiState::new("long".into(), "/w".into(), None);
+                s.ask_settle = std::time::Duration::ZERO;
+                s.hide_work = hide;
+                for ev in &events {
+                    s.apply_event(ev);
+                }
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                println!("세션 받기: 이벤트 {}개, 블록 {}개, 숨김 {hide}: {ms:.1}ms", events.len(), s.transcript.items.len());
+            }
+        }
+    }
+
     #[test]
     #[ignore = "잰다: cargo test --release long_session_draw_cost -- --ignored --nocapture"]
     fn long_session_draw_cost() {
+        receive_cost();
         // PORCHR_LONG_EVENTS: 재 볼 세션의 events.jsonl (실제 세션 사본, 쉼표로 여럿). 없으면 녹화를 이어 붙인 세션
         let files: Vec<String> = std::env::var("PORCHR_LONG_EVENTS").map(|v| v.split(',').map(String::from).collect()).unwrap_or_default();
         let states: Vec<UiState> = if files.is_empty() {
