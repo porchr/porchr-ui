@@ -909,3 +909,37 @@ fn bufferline_items_show_a_state_icon_and_close_on_x() {
     assert_eq!(t.st.tab.list, vec![Buf::Session("s".into())]);
     assert_eq!(t.st.tab.win(t.st.tab.cur).map(|w| w.buf.clone()), Some(Buf::Session("s".into())));
 }
+
+/// 접힌 작업 과정 줄(porchr#62)을 한 번 누르면 그 작업 과정을 편다 (Enter와 같다). 그 줄 아래 빈 줄을 눌러도 펴지 않는다
+#[test]
+fn click_on_a_folded_work_line_opens_it() {
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    let tool = serde_json::from_value::<porchr_proto::EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "t1", "title": "읽기", "status": "completed"}})).unwrap();
+    for (seq, b) in [
+        porchr_proto::EventBody::UserMessageChunk(porchr_proto::ContentChunk::text("질문", Some("u1".into()))),
+        tool,
+        porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text("답 글", Some("m1".into()))),
+        porchr_proto::EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        st.apply_event(&crate::model::tests::raw(seq as u64 + 1, b));
+    }
+    let k = st.transcript.block_key(1);
+    st.transcript.work.set_folded(k, true);
+    for nvim in [true, false] {
+        let mut t = T::new(nvim, None, std::mem::replace(&mut st, UiState::new("s".into(), "/".into(), None)));
+        let scr = t.frame();
+        let at = cell(&scr, "작업 과정", 0);
+        let now = Instant::now();
+        click(&mut t, (at.0, at.1 + 1), now);
+        assert!(t.st.transcript.work.folded(k), "아래 빈 줄은 아니다");
+        click(&mut t, at, now + Duration::from_secs(1));
+        assert!(!t.st.transcript.work.folded(k), "nvim {nvim}: 누르면 편다");
+        let scr = t.frame();
+        assert!(scr.contains("읽기") && !scr.contains("⋯ 작업 과정"), "{scr}");
+        t.st.transcript.work.set_folded(k, true);
+        st = std::mem::replace(&mut t.st, UiState::new("s".into(), "/".into(), None));
+    }
+}

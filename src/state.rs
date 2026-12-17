@@ -2456,8 +2456,15 @@ impl UiState {
         self.notify(if self.hide_work { t!("state.work_hidden") } else { t!("state.work_shown") });
     }
 
+    /// 본문 버퍼 줄 `row`가 접힌 Work 줄이면 그 Work의 첫 블록 (마우스로 누른 줄)
+    pub(crate) fn work_head_at_row(&self, row: usize) -> Option<usize> {
+        let item = self.body.rows.get(row).map(|r| r.item)?;
+        let head = matches!(self.work_cover().get(item), Some(Cover::Head(_)));
+        (head && self.body.item_start(item).is_some_and(|p| self.body.row_of(p) == row)).then_some(item)
+    }
+
     /// 접힌 Work 줄(Work의 첫 블록 `head`)을 편다
-    fn open_work(&mut self, head: usize) {
+    pub(crate) fn open_work(&mut self, head: usize) {
         let key = self.transcript.block_key(head);
         self.transcript.work.set_folded(key, false);
         crate::view::rebuild_body(self);

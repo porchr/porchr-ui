@@ -519,6 +519,13 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, no
                 None => vec![],
             };
         }
+        // 접힌 작업 과정 줄(porchr#62)을 끌지 않고 한 번 눌렀다: 그 작업 과정을 편다 (Enter와 같다). 그 줄도 장식뿐이라 두 번 누르기를
+        // 기다리지 않는다. 그 줄 아래 블록 사이 빈 줄은 아니다
+        if let Some(head) = screen_cell(st, WinName::TRANSCRIPT, x, y).and_then(|(row, _)| st.work_head_at_row(row)) {
+            st.mouse.opened = Some(d.last);
+            st.open_work(head);
+            return vec![];
+        }
     }
     if let Some(link) = link {
         return wait_link(st, link, d.mods, now);
