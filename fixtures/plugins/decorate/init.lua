@@ -16,11 +16,11 @@ porchr.transcript.decorate("block_marker", function(ctx)
   end
 end)
 
--- 접힌 줄 글: 숨긴 도구 자리 줄, 접힌 생각
+-- 접힌 줄 글: 접힌 작업 과정 줄, 접힌 생각
 porchr.transcript.decorate("fold_summary", function(ctx)
   count("fold_summary", ctx)
-  if ctx.block == "tools_hidden" then
-    return "~~ " .. ctx.count .. " hidden ~~"
+  if ctx.block == "work" then
+    return "~~ work " .. ctx.count .. " · tools " .. ctx.tools .. " · thoughts " .. ctx.thoughts .. " · messages " .. ctx.messages .. " · others " .. ctx.others .. (ctx.running and " · running" or "") .. " ~~"
   elseif ctx.block == "thought" then
     return "thought " .. ctx.chars
   end

@@ -86,6 +86,10 @@ impl UiState {
         self.rows_cache = v.rows_cache;
         self.use_body(was);
         self.wins.put(WinName::TRANSCRIPT, w);
+        // 그 window의 고른 블록이 그사이 자란 작업 과정에 들었으면 (porchr#62)
+        if clamp {
+            self.keep_selected_shown();
+        }
     }
 
     /// 탭의 lead가 바뀌었으면 보기를 맞바꾼다: 옛 lead의 보기는 그 window 번호로 두고(아직 대화 자리 window면), 새 lead의 보기를 지금
@@ -540,6 +544,30 @@ mod tests {
         s.transcript.items.remove(1);
         s.views_cut(&[1]);
         assert_eq!(s.session_views[&1].selected, 1);
+    }
+
+    /// 나눈 다른 window(같은 세션)의 고른 블록이 자라는 작업 과정에 들어 숨으면, 그 window를 그리거나 그 window로 가면 보이는 블록이다
+    /// (porchr#62)
+    #[test]
+    fn other_windows_selected_block_follows_a_growing_work() {
+        let tool = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": "읽기", "status": "pending"}})).unwrap();
+        let mut s = UiState::new("s".into(), "/w".into(), None);
+        for b in [EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))), tool("a"), EventBody::AgentMessageChunk(ContentChunk::text("지금까지 글", Some("m1".into())))] {
+            push(&mut s, b);
+        }
+        s.hide_work = true;
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::WindowVsplit);
+        screen(&mut s, 80, 20);
+        let other = *s.session_views.keys().next().unwrap();
+        s.session_views.get_mut(&other).unwrap().selected = 2;
+        push(&mut s, tool("b"));
+        screen(&mut s, 80, 20);
+        assert_eq!(s.session_views[&other].selected, 0, "그린 뒤 그 window의 고른 블록은 보이는 블록");
+        s.session_views.get_mut(&other).unwrap().selected = 2;
+        s.handle(Action::WindowLeft);
+        assert_eq!(s.tab.lead(), Some(other));
+        assert_eq!(s.selected, 0, "그 window로 가면 (그리기 전에도) 보이는 블록");
     }
 
     /// Ctrl+h/l·Tab 차례로 session window 사이를 오간다 (그 window가 lead)

@@ -696,8 +696,8 @@ mod tests {
         assert_eq!(s.found.map(|f| f.total), Some(1));
         // 마크·뛰기 목록은 세션의 대화 것이라 canvas의 뛰기는 남기지 않는다
         assert!(s.marks.jumps.list.is_empty() && s.marks.context.is_none());
-        // 숨긴 도구 블록 켜고 끄기는 대화 창 본문 버퍼만 다시 만든다 (canvas 글은 그대로)
-        s.handle(Action::TranscriptToggleTools);
+        // 작업 과정 숨김 켜고 끄기는 대화 창 본문 버퍼만 다시 만든다 (canvas 글은 그대로)
+        s.handle(Action::TranscriptToggleWork);
         assert!(s.body.text().contains("줄 42"), "canvas 본문 버퍼가 그대로");
     }
 

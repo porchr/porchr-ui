@@ -1009,7 +1009,7 @@ mod tests {
 
     #[test]
     fn blocks_and_entering() {
-        // `{` `}`는 state.rs가 고른다 (숨긴 도구 블록을 자리 줄 하나로 센다, porchr#9): 여기는 블록 처음으로 가기만
+        // `{` `}`는 state.rs가 고른다 (접힌 작업 과정은 한 줄, 숨긴 작업 과정은 없는 블록으로 센다, porchr#62): 여기는 블록 처음으로 가기만
         let mut b = sample();
         b.goto_item(1);
         assert_eq!(b.cursor(), b.text().find("──").unwrap());

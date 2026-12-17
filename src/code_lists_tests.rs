@@ -87,7 +87,7 @@ impl T {
         effects
     }
 
-    /// 키 글: 글자 하나씩, `<CR>` `<Esc>` `<Tab>` `<Up>` `<Down>` `<BS>` `<C-x>`
+    /// 키 글: 글자 하나씩, `<CR>` `<Esc>` `<Tab>` `<Up>` `<Down>` `<Left>` `<Right>` `<BS>` `<C-x>`
     pub(crate) fn press(&mut self, keys: &str) -> Vec<Effect> {
         let mut effects = vec![];
         let mut rest = keys;
@@ -100,6 +100,8 @@ impl T {
                     "Tab" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
                     "Up" => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
                     "Down" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                    "Left" => KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
+                    "Right" => KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
                     "BS" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
                     "Space" => KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
                     t if t.starts_with("C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(2).unwrap()), KeyModifiers::CONTROL),

@@ -129,9 +129,9 @@ keymap.block_fold_end:
 keymap.block_reveal:
   en: "Open the cursor block if closed"
   ko: "커서 블록이 접혔으면 펴기"
-keymap.transcript_toggle_tools:
-  en: "Hide or show finished tool blocks"
-  ko: "끝난 도구 블록 숨기기·보이기"
+keymap.transcript_toggle_work:
+  en: "Hide or show Work"
+  ko: "작업 과정 숨기기·보이기"
 keymap.block_yank:
   en: "Copy block raw text"
   ko: "블록 원문 복사"

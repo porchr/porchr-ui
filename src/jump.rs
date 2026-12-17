@@ -178,7 +178,7 @@ impl UiState {
     /// 찾기가 보는 블록 i의 글: 다 펴진 블록은 본문 그대로, 아니면 "전부" 편 모양
     fn item_find_text(&self, i: usize) -> std::borrow::Cow<'_, str> {
         let item = &self.transcript.items[i];
-        // 숨긴 도구 블록(porchr#9)의 본문은 자리 줄이다: 그 블록 글로 찾는다
+        // 접힌·숨긴 작업 과정(porchr#62)의 블록은 본문에 그대로 없다: 그 블록 글로 찾는다
         let hidden = self.is_hidden(i);
         match (!item.fully_open() || hidden, self.body.item_range(i)) {
             (false, Some((s, e))) => std::borrow::Cow::Borrowed(&self.body.text()[s..e]),
@@ -200,8 +200,9 @@ impl UiState {
         out
     }
 
-    /// 블록 안 위치로 커서를 옮긴다. 다 펴지지 않은 블록이면 전부 펴고 본문을 다시 만든다. 편 블록과 펴기 전 단계를 돌려준다
-    pub(crate) fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<(usize, crate::model::Fold)> {
+    /// 블록 안 위치로 커서를 옮긴다. 다 펴지지 않은 블록이면(`open`) 전부 펴고, 접힌·숨긴 작업 과정 안이면 그 Work를 보이게 하고 본문을 다시
+    /// 만든다. 편 블록과 펴기 전 모양을 돌려준다
+    pub(crate) fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<crate::model::Opened> {
         // canvas window: 블록이 하나(0)뿐이고 접기가 없다
         if self.body_win != WinName::TRANSCRIPT {
             let p = self.body.pos_of((item, off));
@@ -210,24 +211,17 @@ impl UiState {
         }
         let mut opened = None;
         let hidden = self.is_hidden(item);
-        // 숨긴 블록이면 펴지 않아도(접힌 채 찍은 마크) 그 블록은 보이게 한다
-        if !open && hidden {
-            let before = self.transcript.items[item].fold();
-            if let Item::Tool(t) = &mut self.transcript.items[item] {
-                t.revealed = true;
+        let unfold = open && self.transcript.items.get(item).is_some_and(|i| !i.fully_open());
+        // 접힌·숨긴 Work 안이면 펴지 않아도(접힌 채 찍은 마크) 그 Work는 보이게 한다
+        if hidden || unfold {
+            let fold = self.transcript.items[item].fold();
+            let work = self.work_of(item).map(|r| self.transcript.work.mark(self.transcript.block_key(r.start)));
+            if unfold {
+                self.transcript.items[item].open_full();
             }
+            self.show_work_at(item);
             crate::view::rebuild_body(self);
-            opened = Some((item, before));
-        }
-        if open && (hidden || self.transcript.items.get(item).is_some_and(|i| !i.fully_open())) {
-            let before = self.transcript.items[item].fold();
-            self.transcript.items[item].open_full();
-            // 숨긴 도구 블록이면 그 블록만 보이게 (porchr#9, 접힌 블록을 펴는 것과 같다)
-            if let Item::Tool(t) = &mut self.transcript.items[item] {
-                t.revealed |= hidden;
-            }
-            crate::view::rebuild_body(self);
-            opened = Some((item, before));
+            opened = Some(crate::model::Opened { item, fold, work });
         }
         let p = self.body.pos_of((item, off));
         self.body.jump_to(p);
@@ -235,18 +229,24 @@ impl UiState {
         opened
     }
 
-    /// 펴 두었던 블록을 펴기 전 단계로 되돌린다
-    fn refold(&mut self, (item, before): (usize, crate::model::Fold)) {
-        if let Some(it) = self.transcript.items.get_mut(item) {
-            if it.fold() != before {
-                it.set_fold(before);
-                crate::view::rebuild_body(self);
-            }
+    /// 펴 두었던 블록과 Work를 펴기 전 모양으로 되돌린다
+    fn refold(&mut self, o: crate::model::Opened) {
+        let mut changed = false;
+        if self.transcript.items.get(o.item).is_some_and(|it| it.fold() != o.fold) {
+            self.transcript.items[o.item].set_fold(o.fold);
+            changed = true;
+        }
+        if let Some(m) = o.work.filter(|m| self.transcript.work.mark(m.key) != *m) {
+            self.transcript.work.set_mark(m);
+            changed = true;
+        }
+        if changed {
+            crate::view::rebuild_body(self);
         }
     }
 
     /// count번째 찾은 곳으로 (`from`이 없으면 지금 커서에서). (결과, 편 블록)
-    fn search_go(&mut self, p: &Pattern, forward: bool, count: usize, from: Option<Origin>) -> Result<(Found, Option<(usize, crate::model::Fold)>), Miss> {
+    fn search_go(&mut self, p: &Pattern, forward: bool, count: usize, from: Option<Origin>) -> Result<(Found, Option<crate::model::Opened>), Miss> {
         let wrap = self.search_opts.wrapscan;
         let from = from.or_else(|| self.search_origin()).ok_or(Miss::None)?;
         match from {

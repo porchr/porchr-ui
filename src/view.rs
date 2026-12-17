@@ -2082,8 +2082,8 @@ struct RowsKey {
     sessions: u64,
     /// 받은 마지막 이벤트
     last_seq: u64,
-    /// 도구 블록 숨기기
-    cover: Vec<crate::model::Cover>,
+    /// 작업 과정(Work) 접힘·숨김 (담아 둔 것: 같으면 같은 Rc라 바로 맞댄다)
+    cover: Rc<Vec<crate::model::Cover>>,
 }
 
 /// 블록 하나의 줄을 만드는 데 쓰는 블록 밖의 것 (`Cx`·테마·꾸미기 고리). 블록의 줄은 블록과 이것으로만 정해진다
@@ -2103,7 +2103,7 @@ struct BlockKey {
     day: String,
 }
 
-fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
+fn rows_key(s: &UiState, w: usize, cover: Rc<Vec<crate::model::Cover>>) -> RowsKey {
     RowsKey {
         block: BlockKey {
             session: s.session_id.clone(),
@@ -2126,7 +2126,9 @@ fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
 /// 대화 창의 줄과 블록마다의 줄 범위 `[시작, 끝)`. 본문 버퍼도 그 줄로 다시 만든다 (줄이 그대로고 버퍼가 그 줄로 만든 것이면 그대로 둔다).
 /// `prev_h`는 앞에 그린 창 높이 (폭이 바뀌어 다시 감을 때 그때 보이던 곳을 본다)
 fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
-    let key = rows_key(s, w, s.tool_cover());
+    // 고른 블록이 그사이 자란 작업 과정에 들었으면 줄 있는 블록으로 (window마다 이 길로 그린다, porchr#62)
+    s.keep_selected_shown();
+    let key = rows_key(s, w, s.work_cover());
     let mut keep = None;
     if s.rows_cache.key.as_ref() != Some(&key) || anim_shown(s) {
         // 같은 세션을 다른 폭으로 다시 감는다: 보던 곳을 글로 붙잡아 둔다 (porchr-ui#30)
@@ -2140,7 +2142,8 @@ fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<Transcri
         };
         s.rows_cache.anim.clear();
         s.rows_cache.sessions_used = false;
-        let (rows, owners, ranges, blocks) = build_rows(s, w, &key.cover, blocks);
+        let cover = key.cover.clone();
+        let (rows, owners, ranges, blocks) = build_rows(s, w, &cover, blocks);
         let anim = std::mem::take(&mut s.rows_cache.anim);
         let sessions_used = s.rows_cache.sessions_used;
         let mut key = key;
@@ -2281,11 +2284,12 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut bloc
     // 줄마다 본문 버퍼의 블록 (블록 사이 빈 줄은 앞 블록에 든다)
     let mut owners: Vec<usize> = Vec::new();
     let mut ranges = Vec::new();
-    // 도구 블록 숨기기 (porchr#9, `cover`): 이어진 숨긴 블록은 맨 앞 블록의 자리 줄 하나, 둘째부터는 줄이 없다
+    // 작업 과정(Work, porchr#62, `cover`): 접힌 Work는 첫 블록의 한 줄, 둘째부터는 줄이 없다. 숨긴 Work는 줄이 없다 (블록 사이 빈 줄도)
+    let running = s.running_work();
     // 마지막으로 줄을 낸 블록 (블록 사이 빈 줄은 그 블록에 든다)
     let mut owner: Option<usize> = None;
     for (i, item) in s.transcript.items.iter().enumerate() {
-        if cover[i] == crate::model::Cover::Covered {
+        if !cover[i].has_rows() {
             ranges.push((out.len(), out.len()));
             continue;
         }
@@ -2321,7 +2325,7 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut bloc
                 let crate::model::Cover::Head(n) = cover[i] else { unreachable!() };
                 HOOK_ANIM.with(|f| f.set(false));
                 SESSIONS_READ.with(|f| f.set(false));
-                let row = hidden_tools_row(n, w, &cx);
+                let row = work_fold_row(&s.transcript.items[i..i + n], running == Some(i), w, &cx);
                 // 접힌 줄 글 고리의 도는 글도 (이 줄은 늘 다시 만든다)
                 if HOOK_ANIM.with(|f| f.replace(false)) {
                     s.rows_cache.anim.push(i);
@@ -3926,17 +3930,51 @@ fn turn_end_min(stop_reason: &str, errors: usize, took_ms: Option<u64>) -> Strin
     t!("view.turn_end_min", reason = stop_reason, took = took, errors = errors).into_owned()
 }
 
-/// 숨긴 도구 블록 n개의 자리 줄 `⋯ 도구 3 숨김` (porchr#9): 흐리게. 숨겼다는 것이 늘 보인다 (바꾸는 것은 표현뿐)
-fn hidden_tools_row(n: usize, width: usize, cx: &Cx) -> ScreenRow {
-    let text = if n == 1 { t!("view.tools_hidden_one").into_owned() } else { t!("view.tools_hidden", n = n).into_owned() };
-    // 줄 전부가 장식이다: 본문 글이 아니라 `/` 찾기·복사에 걸리지 않는다 (찾기는 숨긴 블록의 글로 찾는다).
-    // 접힌 줄 글 고리(`fold_summary`, block = "tools_hidden")는 머리표 `⋯ `까지 줄 전부를 정한다
+/// 접힌 작업 과정(Work) 줄 `⋯ 작업 과정 · 도구 3 · 생각 2 · 글 1` (porchr#62, `items`: 그 Work의 블록들): 흐리게. 접었다는 것이 늘 보인다
+/// (바꾸는 것은 표현뿐). 0인 종류는 뺀다. `running`: 도는 턴의 마지막 Work
+fn work_fold_row(items: &[Item], running: bool, width: usize, cx: &Cx) -> ScreenRow {
+    let (mut tools, mut thoughts, mut messages, mut others) = (0usize, 0usize, 0usize, 0usize);
+    for it in items {
+        match it {
+            Item::Tool(_) => tools += 1,
+            Item::Thought { .. } => thoughts += 1,
+            Item::Agent { .. } => messages += 1,
+            _ => others += 1,
+        }
+    }
+    let mut parts = vec![t!("view.work").into_owned()];
+    let count = |n: usize, one: std::borrow::Cow<'static, str>, many: std::borrow::Cow<'static, str>| match n {
+        0 => None,
+        1 => Some(one.into_owned()),
+        _ => Some(many.into_owned()),
+    };
+    parts.extend(count(tools, t!("view.work_tools_one"), t!("view.work_tools", n = tools)));
+    parts.extend(count(thoughts, t!("view.work_thoughts_one"), t!("view.work_thoughts", n = thoughts)));
+    parts.extend(count(messages, t!("view.work_messages_one"), t!("view.work_messages", n = messages)));
+    parts.extend(count(others, t!("view.work_others_one"), t!("view.work_others", n = others)));
+    if running {
+        parts.push(t!("view.work_running").into_owned());
+    }
+    let text = parts.join(" · ");
+    // 줄 전부가 장식이다: 본문 글이 아니라 `/` 찾기·복사에 걸리지 않는다 (찾기는 Work 블록들의 글로 찾는다).
+    // 접힌 줄 글 고리(`fold_summary`, block = "work")는 머리표 `⋯ `까지 줄 전부를 정한다
     let full = format!("⋯ {text}");
-    let ctx = || decor_ctx(serde_json::json!({ "block": "tools_hidden", "count": n }), crate::decor::chunks_json(&[(full.as_str(), Some(Hl::Dim.name()))]), Some(Hl::Dim.name()), None);
+    let ctx = || {
+        decor_ctx(
+            serde_json::json!({ "block": "work", "count": items.len(), "tools": tools, "thoughts": thoughts, "messages": messages, "others": others, "running": running }),
+            crate::decor::chunks_json(&[(full.as_str(), Some(Hl::Dim.name()))]),
+            Some(Hl::Dim.name()),
+            None,
+        )
+    };
     let mut r = match cx.decorate(Kind::FoldSummary, ctx) {
-        // 빈 글이면 엔진 기본 (숨겼다는 것이 늘 보이게)
+        // 빈 글이면 엔진 기본 (접었다는 것이 늘 보이게)
         Out::Line(chunks) if !crate::decor::text_of(&chunks).trim().is_empty() => ScreenRow::new(Line::from(truncate_spans(expand_tabs(hook_spans(&chunks)), width)), 0),
-        _ => marked("⋯ ", text, dim()),
+        _ => {
+            let mut r = marked("⋯ ", text, dim());
+            r.line = Line::from(truncate_spans(r.line.spans, width));
+            r
+        }
     };
     r.deco = r.line.width();
     r
@@ -6883,120 +6921,391 @@ pub(crate) mod tests {
         assert!(item_source(&s.transcript.items[0], CWD).unwrap().contains("description: 목록"));
     }
 
-    /// 도구 블록 숨기기 (porchr#9): 이어진 끝난 도구는 자리 줄 하나, 도는·실패한 도구와 다른 블록은 그대로, 끄면 그대로 돌아온다
-    fn tools_state() -> UiState {
+    /// 작업 과정(Work, porchr#62) 시험의 대화: 끝난 턴 하나(생각·도구·중간 글·도구·마지막 글·턴 끝)와 도는 턴 하나(도는 도구).
+    /// 블록: 0 질문, 1 생각, 2 읽기 하나, 3 중간 글, 4 읽기 둘, 5 답 글, 6 턴 끝, 7 둘째 질문, 8 도는 명령. Work는 1..5와 8..9
+    fn work_state() -> UiState {
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        let tool = |id: &str, title: &str, st: ToolCallStatus| {
-            let mut t = crate::model::ToolItem::new(id.into(), title.into());
-            t.status = st;
-            Item::Tool(t)
-        };
-        s.transcript.items = crate::tracked::TrackedVec::from(vec![
-            Item::User { text: "질문".into(), message_id: None, images: vec![] },
-            tool("a", "읽기 하나", ToolCallStatus::Completed),
-            tool("b", "읽기 둘", ToolCallStatus::Completed),
-            tool("c", "도는 명령", ToolCallStatus::InProgress),
-            tool("d", "실패한 명령", ToolCallStatus::Failed),
-            Item::Agent { text: "답 글".into(), message_id: None, open: false },
-            tool("e", "마지막 읽기", ToolCallStatus::Completed),
-        ]);
-        let n = s.transcript.items.len() as u64;
-        s.transcript.seqs = (1..=n).collect();
-        s.transcript.last_seq = n;
+        let tool = |id: &str, title: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": title, "status": "pending"}})).unwrap();
+        let done = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call_update", "payload": {"toolCallId": id, "status": "completed"}})).unwrap();
+        let user = |t: &str, id: &str| EventBody::UserMessageChunk(ContentChunk::text(t, Some(id.into())));
+        let agent = |t: &str, id: &str| EventBody::AgentMessageChunk(ContentChunk::text(t, Some(id.into())));
+        for b in [
+            user("질문", "u1"),
+            EventBody::AgentThoughtChunk(ContentChunk::text("생각 글", Some("t1".into()))),
+            tool("a", "읽기 하나"),
+            done("a"),
+            agent("중간 글", "m1"),
+            tool("b", "읽기 둘"),
+            done("b"),
+            agent("답 글", "m2"),
+            EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)),
+            user("둘째 질문", "u2"),
+            tool("c", "도는 명령"),
+        ] {
+            push(&mut s, b);
+        }
+        assert_eq!(s.transcript.items.len(), 9);
+        assert_eq!(s.transcript.work_spans(), vec![1..5, 8..9]);
         s
     }
 
+    /// 처음은 펼침(Work가 없던 대화 창 그대로), 접으면 첫 블록 자리에 흐린 한 줄, 숨기면 줄 없이 (턴 끝 줄은 남는다), 숨김을 끄면 Work마다
+    /// 펼침·접힘이 그대로 돌아온다
     #[test]
-    fn hidden_tools_leave_one_row_per_run() {
+    fn work_folds_to_one_line_and_hides_without_a_line() {
         use crate::keymap::Action;
-        let mut s = tools_state();
-        let scr = screen(&mut s, 80, 30);
-        assert!(scr.contains("읽기 하나") && scr.contains("마지막 읽기") && !scr.contains("숨김"), "{scr}");
-        s.handle(Action::TranscriptToggleTools);
-        assert!(s.hide_tools);
-        let scr = screen(&mut s, 80, 30);
-        assert!(scr.contains("⋯ 도구 2 숨김") && scr.contains("⋯ 도구 1 숨김"), "이어진 끝난 도구는 자리 줄 하나\n{scr}");
-        assert!(!scr.contains("읽기 하나") && !scr.contains("읽기 둘") && !scr.contains("마지막 읽기"), "{scr}");
-        assert!(scr.contains("도는 명령") && scr.contains("실패한 명령") && scr.contains("질문") && scr.contains("답 글"), "도는·실패한 도구, 다른 블록은 보인다\n{scr}");
-        // 블록 사이 빈 줄은 하나씩 그대로 (자리 줄 뒤에도)
-        let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
-        let at = rows.iter().position(|l| l.contains("⋯ 도구 2 숨김")).unwrap();
-        // (오른쪽에 숨겼다는 알림 창이 떠 있다)
-        assert!(!rows[at + 1].contains("명령") && rows[at + 2].contains("도는 명령"), "{scr}");
-        s.handle(Action::TranscriptToggleTools);
-        let scr = screen(&mut s, 80, 30);
-        assert!(!s.hide_tools && scr.contains("읽기 하나") && scr.contains("읽기 둘") && !scr.contains("숨김"), "끄면 그대로\n{scr}");
-    }
-
-    #[test]
-    fn hidden_tools_count_as_one_block_and_open_from_the_row() {
-        use crate::keymap::Action;
-        let mut s = tools_state();
-        s.hide_tools = true;
-        let _ = screen(&mut s, 80, 30);
+        let mut s = work_state();
+        let plain = screen(&mut s, 80, 40);
+        assert!(["질문", "생각", "읽기 하나", "중간 글", "읽기 둘", "답 글", "턴 끝", "도는 명령"].iter().all(|w| plain.contains(w)) && !plain.contains("작업 과정"), "처음은 펼침\n{plain}");
         s.focus = WinName::TRANSCRIPT;
-        s.selected = 0;
-        s.handle(Action::BlockNext);
-        assert_eq!(s.selected, 1, "자리 줄이 한 블록");
-        s.handle(Action::BlockNext);
-        assert_eq!(s.selected, 3, "둘째 숨긴 블록은 건너뛴다");
-        s.handle(Action::BlockPrev);
-        assert_eq!(s.selected, 1);
-        s.handle(Action::BlockLast);
-        assert_eq!(s.selected, 6, "맨 끝 블록도 자리 줄");
-        // 자리 줄에서 Enter: 그 블록들만 보인다 (숨기기는 켠 채)
+        // 접힌 도구 블록에서 zc: 그 블록은 이미 접혔으니 그 블록이 든 Work를 접는다 (고른 블록은 접힌 줄)
+        s.selected = 2;
+        s.handle(Action::BlockClose);
+        assert_eq!(s.selected, 1, "고른 블록은 접힌 줄로");
+        let scr = screen(&mut s, 80, 40);
+        assert!(scr.contains("⋯ 작업 과정 · 도구 2 · 생각 1 · 글 1"), "{scr}");
+        assert!(!scr.contains("읽기 하나") && !scr.contains("중간 글") && !scr.contains("읽기 둘"), "{scr}");
+        assert!(scr.contains("답 글") && scr.contains("턴 끝") && scr.contains("도는 명령"), "마지막 글·턴 끝·다른 Work는 그대로\n{scr}");
+        // 접힌 줄은 장식: 본문 글(찾기·복사)이 아니다
+        assert!(!s.body.text().contains("작업 과정"), "{:?}", s.body.text());
+        // 숨김: 모든 Work가 줄 없이 (자리 줄도, 블록 사이 빈 줄도 하나씩만)
+        s.handle(Action::TranscriptToggleWork);
+        assert!(s.hide_work);
+        let scr = screen(&mut s, 80, 40);
+        assert!(!scr.contains("작업 과정 ·") && !scr.contains("읽기") && !scr.contains("생각") && !scr.contains("도는 명령"), "{scr}");
+        assert!(scr.contains("질문") && scr.contains("답 글") && scr.contains("턴 끝") && scr.contains("둘째 질문"), "Work 밖은 그대로\n{scr}");
+        let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
+        let q = rows.iter().position(|l| l.contains("❯ 질문")).unwrap();
+        assert!(rows[q + 1].trim().is_empty() && rows[q + 2].contains("답 글"), "질문과 답 글 사이 빈 줄 하나\n{scr}");
+        // 끄면 Work마다 그대로: 앞 Work는 접힌 줄, 도는 Work는 펼침
+        s.handle(Action::TranscriptToggleWork);
+        let scr = screen(&mut s, 80, 40);
+        assert!(!s.hide_work && scr.contains("⋯ 작업 과정 · 도구 2") && scr.contains("도는 명령") && !scr.contains("읽기 하나"), "{scr}");
+        // 접힌 줄에서 Enter(block.toggle): 그 Work를 편다
         s.selected = 1;
         s.handle(Action::BlockToggle);
-        let scr = screen(&mut s, 80, 30);
-        assert!(s.hide_tools && scr.contains("읽기 하나") && scr.contains("읽기 둘") && scr.contains("⋯ 도구 1 숨김") && !scr.contains("도구 2 숨김"), "{scr}");
-        // 숨기기를 다시 켜면 편 블록도 다시 숨는다
-        s.handle(Action::TranscriptToggleTools);
-        s.handle(Action::TranscriptToggleTools);
-        assert!(screen(&mut s, 80, 30).contains("⋯ 도구 2 숨김"));
+        // (고른 블록 표시 ▌와 알림 줄은 빼고)
+        let conv = |scr: &str| scr.lines().take_while(|l| !l.starts_with("┌ 입력")).map(|l| l.replace('▌', " ")).collect::<Vec<_>>();
+        assert_eq!(conv(&screen(&mut s, 80, 40)), conv(&plain), "펴면 처음 모양 그대로");
     }
 
-    /// 글자 커서의 `{ }`와 숫자, 켜고 끌 때 커서 자리, 자리 줄 복사, 자리 줄은 본문 글이 아니다,
-    /// 도는 백그라운드 작업의 블록은 숨기지 않는다
+    /// 접힌 줄의 글: 0인 종류는 빼고, 도는 턴의 마지막 Work는 "진행 중", 영어
     #[test]
-    fn hidden_tools_with_the_text_cursor() {
+    fn work_fold_line_counts_kinds_and_shows_a_running_work() {
         use crate::keymap::Action;
-        let mut s = tools_state();
-        s.hide_tools = true;
+        let mut s = work_state();
+        s.transcript.status.state = Some(porchr_proto::SessionState::Running);
+        s.focus = WinName::TRANSCRIPT;
+        s.handle(Action::BlockCloseEvery);
+        let scr = screen(&mut s, 80, 40);
+        assert!(scr.contains("⋯ 작업 과정 · 도구 2 · 생각 1 · 글 1\n") || scr.contains("⋯ 작업 과정 · 도구 2 · 생각 1 · 글 1 "), "끝난 턴의 Work는 진행 중이 아니다\n{scr}");
+        assert!(scr.contains("⋯ 작업 과정 · 도구 1 · 진행 중"), "{scr}");
+        s.transcript.status.state = Some(porchr_proto::SessionState::Idle);
+        s.transcript.last_seq += 1; // 상태가 바뀌면 이벤트가 온다 (줄을 다시 만든다)
+        let scr = screen(&mut s, 80, 40);
+        assert!(scr.contains("⋯ 작업 과정 · 도구 1") && !scr.contains("진행 중"), "{scr}");
+        let items: Vec<Item> = s.transcript.items[1..5].to_vec();
+        let en = |items: &[Item]| {
+            porchr_client::lang::pin(porchr_proto::Lang::En);
+            let r = work_fold_row(items, false, 80, &Cx::bare(CWD));
+            porchr_client::lang::pin(porchr_proto::Lang::Ko);
+            r.line.spans.iter().map(|sp| sp.content.to_string()).collect::<String>()
+        };
+        assert_eq!(en(&items), "⋯ Work · 2 tools · 1 thought · 1 message");
+        assert_eq!(en(&items[1..2]), "⋯ Work · 1 tool");
+        let plan = Item::Plan { entries: vec![] };
+        assert_eq!(en(&[plan.clone(), plan]), "⋯ Work · 2 others");
+    }
+
+    /// 블록 이동: 접힌 Work는 한 블록, 숨긴 Work는 없는 블록. 숫자 G도
+    #[test]
+    fn block_moves_count_a_folded_work_once_and_skip_a_hidden_one() {
+        use crate::keymap::Action;
+        let mut s = work_state();
+        let _ = screen(&mut s, 80, 40);
+        s.focus = WinName::TRANSCRIPT;
+        s.selected = 3;
+        s.handle(Action::BlockCloseAll);
+        assert_eq!(s.selected, 1, "zC: 그 블록과 Work를 접는다");
+        s.selected = 0;
+        s.handle(Action::BlockNext);
+        assert_eq!(s.selected, 1, "접힌 줄이 한 블록");
+        s.handle(Action::BlockNext);
+        assert_eq!(s.selected, 5, "Work의 둘째부터는 건너뛴다");
+        s.handle(Action::BlockPrev);
+        assert_eq!(s.selected, 1);
+        s.handle_n(Action::BlockLast, Some(3));
+        assert_eq!(s.selected, 5, "3G: 보이는 블록 셋째");
+        s.handle(Action::TranscriptToggleWork);
+        s.selected = 0;
+        s.handle(Action::BlockNext);
+        assert_eq!(s.selected, 5, "숨긴 Work는 없는 블록");
+        s.handle(Action::BlockLast);
+        assert_eq!(s.selected, 7, "맨 끝의 숨긴 Work도");
+        s.selected = 8;
+        s.handle(Action::BlockPrev);
+        assert_eq!(s.selected, 6);
+    }
+
+    /// zc는 그 블록이 접힐 수 있으면 그 블록만, 이미 접혔거나 접을 수 없으면 Work를 접는다. za는 그 블록만. zM zR은 모든 Work도
+    #[test]
+    fn zc_folds_the_work_after_the_block_and_zm_zr_fold_every_work() {
+        use crate::keymap::Action;
+        let mut s = work_state();
+        let _ = screen(&mut s, 80, 40);
+        s.focus = WinName::TRANSCRIPT;
+        let folded = |s: &UiState, head: usize| s.transcript.work.folded(s.transcript.block_key(head));
+        // 편 도구 블록: zc는 그 블록만 (30줄 단계 → 접힘), 한 번 더면 Work
+        s.selected = 2;
+        s.handle(Action::BlockToggle);
+        assert!(!s.transcript.items[2].collapsed() && !folded(&s, 1), "za는 그 블록만");
+        s.handle(Action::BlockClose);
+        assert!(s.transcript.items[2].collapsed() && !folded(&s, 1), "zc: 먼저 그 블록");
+        s.handle(Action::BlockClose);
+        assert!(folded(&s, 1) && s.selected == 1, "이미 접힌 블록의 zc는 Work를 접는다");
+        // 접힌 줄에서 zc·zC는 할 것이 없다 (바깥 접기가 없다), zo는 편다
+        s.handle(Action::BlockClose);
+        s.handle(Action::BlockCloseAll);
+        assert!(folded(&s, 1) && s.transcript.items[1].collapsed());
+        s.handle(Action::BlockOpen);
+        assert!(!folded(&s, 1));
+        // 접을 수 없는 블록(중간 글)의 zc
+        s.selected = 3;
+        s.handle(Action::BlockClose);
+        assert!(folded(&s, 1) && s.selected == 1);
+        // Work 밖 블록의 zc는 아무것도 하지 않는다
+        s.selected = 5;
+        s.handle(Action::BlockClose);
+        assert_eq!(s.selected, 5);
+        // zR: 모든 블록과 모든 Work를 편다, zM: 모두 접는다
+        s.handle(Action::BlockOpenEvery);
+        assert!(!folded(&s, 1) && !folded(&s, 8) && !s.transcript.items[2].collapsed());
+        s.handle(Action::BlockCloseEvery);
+        assert!(folded(&s, 1) && folded(&s, 8) && s.transcript.items[2].collapsed());
+        assert_eq!(s.selected, 5, "고른 블록이 보이면 그대로");
+    }
+
+    /// 글자 커서: zc로 접으면 커서는 접힌 줄, `{ }`·숫자는 접힌 Work를 한 블록으로, 접힌 줄 복사는 Work 블록들의 원문, 숨김을 끄고 켜도
+    /// 보이는 블록 안 커서 자리는 그대로, 숨긴 Work 안에 있던 커서는 앞의 보이는 블록으로
+    #[test]
+    fn work_with_the_text_cursor() {
+        use crate::keymap::Action;
+        let mut s = work_state();
         s.vi_normal = true;
-        let _ = screen(&mut s, 80, 30);
+        let _ = screen(&mut s, 80, 40);
         s.set_focus(WinName::TRANSCRIPT);
-        // 도는 명령(3)에서 { 는 자리 줄(1)로, 한 번 더면 사용자 글(0)로 (덮인 블록 2에서 멈추지 않는다)
         s.body.goto_item(3);
+        s.sync_selected();
+        s.handle(Action::BlockClose);
+        assert_eq!((s.selected, s.body.item_of(s.body.cursor())), (1, 1), "커서는 접힌 줄");
+        s.body.goto_item(7);
         s.handle(Action::BlockPrev);
-        assert_eq!((s.selected, s.body.item_of(s.body.cursor())), (1, 1));
         s.handle(Action::BlockPrev);
-        assert_eq!(s.selected, 0);
-        // 3}: 보이는 블록 셋째 (자리 줄 1 → 도는 명령 3 → 실패한 명령 4)
-        s.handle_n(Action::BlockNext, Some(3));
-        assert_eq!(s.selected, 4);
-        assert!(!s.body.text().contains("숨김"), "자리 줄은 장식: 찾기·복사에 걸리지 않는다 {:?}", s.body.text());
-        // 숨기기를 끄고 켜도 보이는 블록 안 커서 자리는 그대로
+        s.handle(Action::BlockPrev);
+        assert_eq!(s.selected, 1, "답 글(5) 앞은 접힌 줄");
+        s.handle(Action::BlockYank);
+        assert!(s.register.text.contains("생각 글") && s.register.text.contains("중간 글"), "{:?}", s.register.text);
+        // 숨김을 끄고 켜도 보이는 블록 안 커서 자리는 그대로
         s.body.goto_item(5);
         s.body.motion(crate::edit::Motion::Right, None);
         let here = |s: &UiState| (s.body.item_of(s.body.cursor()), s.body.text()[s.body.cursor()..].lines().next().unwrap_or("").to_string());
         let before = here(&s);
         assert_eq!(before, (5, " 글".to_string()));
-        s.handle(Action::TranscriptToggleTools);
-        assert_eq!(here(&s), before, "끄면 그 자리");
-        s.handle(Action::TranscriptToggleTools);
+        s.handle(Action::TranscriptToggleWork);
         assert_eq!(here(&s), before, "켜도 그 자리");
-        // 자리 줄에서 블록 원문 복사는 숨긴 블록 둘 다
-        s.selected = 1;
-        s.handle(Action::BlockYank);
-        assert!(s.register.text.contains("읽기 하나") && s.register.text.contains("읽기 둘"), "{:?}", s.register.text);
-        // 도는 백그라운드 작업을 띄운 도구는 끝났어도 보인다
-        s.transcript.status.background_tasks = vec![bg_task("t1", "local_bash", None, "서버", Some("b"), None)];
+        s.handle(Action::TranscriptToggleWork);
+        assert_eq!(here(&s), before, "끄면 그 자리");
+        // 도는 Work 안의 커서: 숨기면 앞의 보이는 블록(둘째 질문)으로
+        s.body.goto_item(8);
+        s.handle(Action::TranscriptToggleWork);
+        assert_eq!(s.body.item_of(s.body.cursor()), 7);
+    }
+
+    /// 숨김 동안 찾기가 Work 안에서 맞으면 그 Work만 펼쳐 보인다 (숨김을 끄고 켜면 다시 숨는다). 치는 동안 편 것은 Esc로 되돌린다
+    #[test]
+    fn search_reveals_only_the_hidden_work_it_matches_in() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut s = work_state();
+        s.hide_work = true;
+        s.vi_normal = true;
+        // 앞 Work는 접혀 있었다: 찾기는 그 Work를 펴서 보인다
+        let k = s.transcript.block_key(1);
+        s.transcript.work.set_folded(k, true);
+        let _ = screen(&mut s, 80, 40);
+        s.set_focus(WinName::TRANSCRIPT);
+        s.body.goto_item(0);
+        let typed = |s: &mut UiState, text: &str| {
+            s.search_open(false, None);
+            for c in text.chars() {
+                s.cmdline_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            }
+        };
+        typed(&mut s, "읽기 둘");
+        assert!(screen(&mut s, 80, 40).contains("읽기 둘"), "치는 동안 그 Work를 보인다");
+        s.cmdline_key(&KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        let scr = screen(&mut s, 80, 40);
+        assert!(!scr.contains("읽기") && !scr.contains("작업 과정 ·"), "Esc면 되돌린다\n{scr}");
+        typed(&mut s, "읽기 둘");
+        s.cmdline_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let scr = screen(&mut s, 80, 40);
+        assert!(s.hide_work && scr.contains("읽기 하나") && scr.contains("읽기 둘") && scr.contains("중간 글"), "그 Work를 펼쳐 보인다\n{scr}");
+        assert!(!scr.contains("도는 명령"), "다른 Work는 숨긴 채\n{scr}");
+        assert_eq!(s.body.item_of(s.body.cursor()), 4, "커서는 그 블록");
+        s.handle(crate::keymap::Action::TranscriptToggleWork);
+        s.handle(crate::keymap::Action::TranscriptToggleWork);
+        assert!(!screen(&mut s, 80, 40).contains("읽기"), "숨김을 다시 켜면 다시 숨는다");
+    }
+
+    /// 숨김 동안 찾기·뛰기로 편 Work는 숨김을 끄면(켜도) 원래 접힘으로 돌아온다 (그 사이 사용자가 접고 편 것은 그대로). 다른 window가 보이는
+    /// 세션(든 상태)의 드러냄도 지운다
+    #[test]
+    fn revealed_work_goes_back_to_its_fold_when_hiding_toggles() {
+        use crate::keymap::Action;
+        let mut s = work_state();
+        let _ = screen(&mut s, 80, 40);
+        let k = s.transcript.block_key(1);
+        s.transcript.work.set_folded(k, true);
+        s.hide_work = true;
+        s.transcript_goto(s.transcript.seqs[3]);
+        assert!(!s.transcript.work.folded(k) && screen(&mut s, 80, 40).contains("중간 글"), "뛰면 그 Work를 펼쳐 보인다");
+        s.handle(Action::TranscriptToggleWork);
+        assert!(!s.hide_work && s.transcript.work.folded(k), "숨김을 끄면 숨기기 전처럼 접힘");
+        assert!(screen(&mut s, 80, 40).contains("⋯ 작업 과정 · 도구 2"));
+        // 다시 켜고 뛴 뒤 켜 둔 채 끄고 켜도 (다시 숨는다) 접힘으로
+        s.handle(Action::TranscriptToggleWork);
+        s.transcript_goto(s.transcript.seqs[3]);
+        s.handle(Action::TranscriptToggleWork);
+        s.handle(Action::TranscriptToggleWork);
+        assert!(s.hide_work && s.transcript.work.folded(k) && !s.transcript.work.revealed(k));
+        // 드러낸 뒤 사용자가 접고 편 것은 그대로 (펼침)
+        s.transcript_goto(s.transcript.seqs[3]);
+        s.focus = WinName::TRANSCRIPT;
+        s.selected = 3;
+        s.handle(Action::BlockClose);
+        assert!(s.transcript.work.folded(k));
+        s.handle(Action::BlockToggle);
+        assert!(!s.transcript.work.folded(k));
+        s.handle(Action::TranscriptToggleWork);
+        assert!(!s.transcript.work.folded(k), "사용자가 편 것은 그대로");
+        // 다른 window가 보이는 세션(든 상태)의 드러냄도 숨김을 끄고 켤 때 지운다
+        let mut s = work_state();
+        let mut other = work_state();
+        let ko = other.transcript.block_key(1);
+        other.transcript.work.set_folded(ko, true);
+        other.hide_work = true;
+        other.show_work_at(2);
+        assert!(other.transcript.work.revealed(ko) && !other.transcript.work.folded(ko));
+        s.held.insert("other".into(), Box::new(other));
+        s.hide_work = true;
+        s.handle(Action::TranscriptToggleWork);
+        let w = &s.held["other"].transcript.work;
+        assert!(!w.revealed(ko) && w.folded(ko), "든 세션의 드러냄도 지우고 접힘으로");
+    }
+
+    /// 플러그인 `porchr.transcript.current_block()`은 대화 창의 동작을 지나지 않는다: 그리기 전에 고른 블록이 자란 작업 과정에 들었어도 줄
+    /// 있는 블록(숨긴 것이면 앞의 보이는 블록, 접힌 것이면 그 접힌 줄)을 준다 (porchr#62)
+    #[test]
+    fn current_block_is_a_shown_block() {
+        let tool = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": "읽기", "status": "pending"}})).unwrap();
+        for hide in [true, false] {
+            let mut s = UiState::new("s".into(), CWD.into(), None);
+            for b in [EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))), tool("a"), EventBody::AgentMessageChunk(ContentChunk::text("지금까지 글", Some("m1".into())))] {
+                push(&mut s, b);
+            }
+            if hide {
+                s.hide_work = true;
+            } else {
+                let k = s.transcript.block_key(1);
+                s.transcript.work.set_folded(k, true);
+            }
+            let _ = screen(&mut s, 80, 30);
+            s.focus = WinName::TRANSCRIPT;
+            s.selected = 2;
+            push(&mut s, tool("b"));
+            let (seq, _, item) = s.current_block().unwrap();
+            let want = if hide { 0 } else { 1 };
+            assert_eq!((item, seq), (want, Some(s.transcript.seqs[want])), "숨김 {hide}");
+        }
+    }
+
+    /// 도구 없는 도는 턴에서 알림만 든 작업 과정(질문 → 훅 출력 → 흐르는 답 글)의 접힌 줄은 "진행 중"이 아니다: 지금 흐르는 것은 마지막 글이다.
+    /// 작업 과정 뒤에 아직 마지막 글이 없을 때만 (porchr#62)
+    #[test]
+    fn running_mark_only_while_no_last_text_follows() {
+        let hook = EventBody::AgentOutput(porchr_proto::AgentOutput { kind: porchr_proto::AgentOutputKind::Hook, source: "s".into(), text: Some("훅 출력".into()), raw: serde_json::Value::Null, meta: None });
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        for b in [EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))), hook, EventBody::AgentMessageChunk(ContentChunk::text("흐르는 답", Some("m1".into())))] {
+            push(&mut s, b);
+        }
+        assert_eq!(s.transcript.work_spans(), vec![1..2]);
+        s.transcript.status.state = Some(porchr_proto::SessionState::Running);
+        let k = s.transcript.block_key(1);
+        s.transcript.work.set_folded(k, true);
         let scr = screen(&mut s, 80, 30);
-        assert!(scr.contains("읽기 둘") && scr.contains("⋯ 도구 1 숨김") && !scr.contains("읽기 하나"), "{scr}");
-        // 세션 찾기 결과 등으로 숨긴 블록에 가면 그 블록만 보인다
-        s.transcript.status.background_tasks.clear();
-        s.reveal_block(6);
-        assert!(screen(&mut s, 80, 30).contains("마지막 읽기"));
+        assert!(scr.contains("⋯ 작업 과정 · 기타 1") && !scr.contains("진행 중"), "{scr}");
+        // 마지막 글이 아직 없으면(도구 뒤) 진행 중
+        let tool = serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "t1", "title": "읽기", "status": "pending"}})).unwrap();
+        push(&mut s, tool);
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("· 진행 중"), "{scr}");
+    }
+
+    /// 도는 턴에서 고른 블록(지금까지의 마지막 글)이 다음 도구로 자라는 Work에 들면: 숨김이면 그 앞의 보이는 블록, 접힘이면 그 접힌 줄로
+    /// 옮긴다 (블록 단위 조작. 줄 없는 블록에 남으면 ▌가 사라지고 Enter는 보이지 않는 블록을, y는 그 블록 하나만, k는 한 칸을 건너뛴다).
+    /// 나눈 다른 window의 것은 sessionwin.rs
+    #[test]
+    fn selected_block_follows_a_growing_work() {
+        use crate::keymap::Action;
+        let tool = |id: &str, title: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": title, "status": "pending"}})).unwrap();
+        let start = || {
+            let mut s = UiState::new("s".into(), CWD.into(), None);
+            for b in [EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))), tool("a", "읽기 하나"), EventBody::AgentMessageChunk(ContentChunk::text("지금까지 글", Some("m1".into())))] {
+                push(&mut s, b);
+            }
+            s
+        };
+        // 숨김: 그 앞의 보이는 블록. 그리기 전에 오는 키도 그 블록에서
+        let mut s = start();
+        s.hide_work = true;
+        let _ = screen(&mut s, 80, 30);
+        s.focus = WinName::TRANSCRIPT;
+        s.selected = 2;
+        assert!(!s.is_hidden(2));
+        push(&mut s, tool("b", "읽기 둘"));
+        s.handle(Action::BlockYank);
+        assert_eq!((s.selected, s.register.text.as_str()), (0, "질문\n"), "숨긴 Work에 든 고른 블록은 앞의 보이는 블록으로");
+        s.selected = 2;
+        assert!(screen(&mut s, 80, 30).contains("▌ ❯ 질문"), "그릴 때도");
+        // 접힘: 그 접힌 줄로. Enter는 그 Work를 펴고, y는 그 Work 블록들의 원문
+        let mut s = start();
+        let k = s.transcript.block_key(1);
+        s.transcript.work.set_folded(k, true);
+        let _ = screen(&mut s, 80, 30);
+        s.focus = WinName::TRANSCRIPT;
+        s.selected = 2;
+        push(&mut s, tool("b", "읽기 둘"));
+        s.handle(Action::BlockYank);
+        assert_eq!(s.selected, 1, "접힌 Work에 덮인 고른 블록은 그 접힌 줄로");
+        assert!(s.register.text.contains("읽기 하나") && s.register.text.contains("지금까지 글"), "{:?}", s.register.text);
+        s.handle(Action::BlockToggle);
+        assert!(!s.transcript.work.folded(k), "Enter는 접힌 Work를 편다");
+    }
+
+    /// 플러그인 `transcript.jump`·세션 찾기 결과로 접힌·숨긴 Work 안 블록에 가면 그 Work를 보인다
+    #[test]
+    fn jumping_into_a_work_shows_it() {
+        let mut s = work_state();
+        let _ = screen(&mut s, 80, 40);
+        let k = s.transcript.block_key(1);
+        s.transcript.work.set_folded(k, true);
+        let seq = s.transcript.seqs[4];
+        s.transcript_goto(seq);
+        assert!(screen(&mut s, 80, 40).contains("읽기 둘") && s.selected == 4, "접힌 Work를 편다");
+        s.hide_work = true;
+        let seq = s.transcript.seqs[8];
+        s.transcript_goto(seq);
+        let scr = screen(&mut s, 80, 40);
+        assert!(scr.contains("도는 명령") && !scr.contains("읽기 둘"), "숨김 동안은 그 Work만\n{scr}");
     }
 
     #[test]
@@ -7006,26 +7315,6 @@ pub(crate) mod tests {
         let l = paint(Line::from("ab").style(bg), (0, 1), Style::new().bg(Color::Yellow));
         assert_eq!(l.style, bg);
         assert_eq!(l.spans[0].style.bg, Some(Color::Yellow));
-    }
-
-    #[test]
-    fn search_opens_a_hidden_tool_block() {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        let mut s = tools_state();
-        s.hide_tools = true;
-        s.vi_normal = true;
-        let _ = screen(&mut s, 80, 30);
-        s.set_focus(WinName::TRANSCRIPT);
-        s.body.goto_item(0);
-        s.search_open(false, None);
-        for c in "읽기 둘".chars() {
-            s.cmdline_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
-        }
-        s.cmdline_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        let scr = screen(&mut s, 80, 30);
-        assert!(s.hide_tools && scr.contains("읽기 둘"), "찾은 곳이 숨긴 블록 안이면 그 블록을 편다\n{scr}");
-        assert!(scr.contains("⋯ 도구 1 숨김") && !scr.contains("읽기 하나"), "그 블록만 (앞 블록은 자리 줄)\n{scr}");
-        assert_eq!(s.body.item_of(s.body.cursor()), 2, "커서는 그 블록");
     }
 
     /// 사용자 글은 `❯ 글`이 줄 끝까지 바탕 (porchr-ui#8, terminal 테마는 Claude Code 값), 칠한 칸은 본문 글이 아니다.

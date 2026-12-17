@@ -66,9 +66,9 @@ state.no_other_session:
 state.no_prev_session:
   en: "No previous session"
   ko: "바로 전에 보던 세션이 없다"
-state.tools_hidden:
-  en: "Finished tool blocks are hidden"
-  ko: "끝난 도구 블록을 숨긴다"
-state.tools_shown:
-  en: "Tool blocks are shown"
-  ko: "도구 블록을 다시 보인다"
+state.work_hidden:
+  en: "Work hidden"
+  ko: "작업 과정 숨김"
+state.work_shown:
+  en: "Work shown"
+  ko: "작업 과정을 다시 보인다"

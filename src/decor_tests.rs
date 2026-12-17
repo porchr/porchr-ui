@@ -27,6 +27,16 @@ fn screen(h: &mut PluginHost, st: &mut UiState) -> String {
     crate::view::screen(st, 100, 40)
 }
 
+/// 모든 작업 과정(Work)을 접는다
+fn fold_every_work(st: &mut UiState) {
+    let spans = st.transcript.work_spans();
+    assert!(!spans.is_empty());
+    for r in spans {
+        let k = st.transcript.block_key(r.start);
+        st.transcript.work.set_folded(k, true);
+    }
+}
+
 fn calls(h: &PluginHost) -> std::collections::BTreeMap<String, i64> {
     let t: Table = h.lua.globals().get("DECORATE_CALLS").unwrap();
     t.pairs::<String, i64>().map(|p| p.unwrap()).collect()
@@ -55,21 +65,21 @@ fn hook_anim_keeps_turning_with_cached_rows() {
     assert_eq!(seen.len(), 2, "두 칸이 다 보인다: {seen:?}");
 }
 
-/// 도구를 숨긴 자리 줄(`fold_summary`, block = "tools_hidden")의 도는 글도 돈다 (porchr-ui#40: 그 줄은 도는 글을 그렸는지 보지 않아 줄을
+/// 접힌 작업 과정 줄(`fold_summary`, block = "work")의 도는 글도 돈다 (porchr-ui#40: 그 줄은 도는 글을 그렸는지 보지 않아 줄을
 /// 담아 둔 채 멈췄다)
 #[test]
-fn hidden_tools_row_anim_keeps_turning() {
+fn work_fold_row_anim_keeps_turning() {
     let dir = crate::testdir::TestDir::new("decor-anim-hidden");
     let p = dir.join("anim.lua");
     std::fs::write(
         &p,
         r#"porchr.transcript.decorate("fold_summary", function(ctx)
-  if ctx.block == "tools_hidden" then return { { "HID-", anim = { frames = { "HID-A", "HID-B" }, ms = 60 } } } end
+  if ctx.block == "work" then return { { "HID-", anim = { frames = { "HID-A", "HID-B" }, ms = 60 } } } end
 end)"#,
     )
     .unwrap();
     let (mut h, mut st) = loaded(&[PluginSource::new("anim", p)]);
-    st.hide_tools = true;
+    fold_every_work(&mut st);
     crate::icons::set_frozen(None);
     let mut seen = std::collections::BTreeSet::new();
     for _ in 0..12 {
@@ -491,4 +501,20 @@ fn dropped_actions_leave_no_callbacks() {
     screen(&mut h, &mut st);
     assert!(h.reg.borrow().callbacks.is_empty(), "버린 동작의 콜백");
     assert!(h.cmds.borrow().is_empty());
+}
+
+/// 접힌 작업 과정 줄의 고리 ctx (porchr#62): 블록 수와 종류별 수, 돌지 않는 Work는 running이 false. 고리가 준 글이 엔진 기본 글 대신
+#[test]
+fn work_fold_summary_gets_the_counts() {
+    let (mut h, mut st) = loaded(&[PluginSource::new("decorate", decorate_fixture())]);
+    fold_every_work(&mut st);
+    let out = screen(&mut h, &mut st);
+    let spans = st.transcript.work_spans();
+    let r = spans[0].clone();
+    let n = |f: fn(&Item) -> bool| st.transcript.items[r.clone()].iter().filter(|i| f(i)).count();
+    let (tools, thoughts, messages) = (n(|i| matches!(i, Item::Tool(_))), n(|i| matches!(i, Item::Thought { .. })), n(|i| matches!(i, Item::Agent { .. })));
+    let others = r.len() - tools - thoughts - messages;
+    let want = format!("~~ work {} · tools {tools} · thoughts {thoughts} · messages {messages} · others {others} ~~", r.len());
+    assert!(out.contains(&want), "{want}\n{out}");
+    assert!(!out.contains("작업 과정 ·"), "고리가 준 글이 엔진 기본 글 대신\n{out}");
 }

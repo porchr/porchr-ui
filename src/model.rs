@@ -30,7 +30,7 @@
 use porchr_proto::{
     AgentOutputKind, AppliedEffort, AvailableCommand, BackgroundTask, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
     ElicitationValue, EventBody, McpServerStatus, PendingPermission, PlanEntry, RateLimit, RawEvent, SessionMessageKind, SessionState, SessionStatePatch, ToolCallContent,
-    ToolCallStatus, ToolKind, UsageUpdate,
+    ToolCallStatus, ToolKind, UsageUpdate, WorkRole,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -258,41 +258,163 @@ pub struct ImageInfo {
 pub struct Fold {
     pub collapsed: bool,
     pub full: bool,
-    /// 도구 블록 숨기기 동안에도 보이게 폈다 ([`ToolItem::revealed`])
+}
+
+/// 작업 과정(Work) 하나의 보기 (찾기가 폈다가 되돌릴 때): 그 Work의 열쇠([`Transcript::block_key`])와 접힘·숨김 동안 폈나
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkMark {
+    pub key: u64,
+    pub folded: bool,
     pub revealed: bool,
 }
 
-/// 도구 블록 숨기기(`transcript.toggle_tools`, porchr#9)에서 블록 하나가 어떻게 보이나
+/// 찾기·마크가 보이려고 편 블록과 펴기 전 모양 (그만두면 되돌린다)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cover {
-    /// 그대로 보인다
-    Shown,
-    /// 이어진 숨긴 블록 n개의 맨 앞: 자리 줄 `⋯ 도구 n 숨김` 하나로 보인다
-    Head(usize),
-    /// 숨긴 블록의 둘째부터: 줄이 없다 (자리 줄이 맨 앞 블록에 있다)
-    Covered,
+pub struct Opened {
+    pub item: usize,
+    pub fold: Fold,
+    /// 그 블록이 든 Work의 펴기 전 보기 (Work 밖이면 None)
+    pub work: Option<WorkMark>,
 }
 
-/// 블록마다 [`Cover`]. 숨기기가 꺼져 있으면 모두 보인다. `running`은 도는 백그라운드 작업을 띄운 도구 호출: 도구 상태는 끝났어도
-/// (백그라운드 명령·서브에이전트는 띄우자마자 결과가 온다) 일은 도는 중이라 숨기지 않는다 ("도는 도구는 늘 보인다")
-pub fn tool_cover(items: &[Item], hide: bool, running: &[&str]) -> Vec<Cover> {
-    let mut out = vec![Cover::Shown; items.len()];
-    if !hide {
-        return out;
+/// Work가 처음에 접혀 있나 (처음 모양 하나: 바꾸려면 이것만 바꾼다). 펼침은 Work가 없던 때의 대화 창 모양 그대로다
+pub const WORK_FOLDED: bool = false;
+
+/// 대화 창 블록 하나가 Work 경계에서 하는 일. 규칙은 porchr-proto(`work_spans`)에 있고 여기는 블록 종류를 그 규칙의 이벤트 역할에 맞출
+/// 뿐이다 (서브에이전트 안쪽은 도구 블록 안에 들어 맨 위 블록이 아니다). 에이전트 출력·자동 이어 가기 줄은 종류·`_meta`·상태로 이벤트와
+/// 같게 정한다. 턴을 여는 글(사용자 글, 다른 세션이 보낸 글)은 Opener, 묻는 것·오류·porchr 줄은 턴을 열지 않는 Outside
+pub fn work_role(it: &Item) -> WorkRole {
+    match it {
+        Item::User { .. } | Item::Message(_) => WorkRole::Opener,
+        Item::Agent { .. } => WorkRole::Text,
+        Item::Thought { .. } | Item::Tool(_) | Item::Plan { .. } => WorkRole::Work,
+        Item::Output(o) => WorkRole::of_output(o.kind, o.meta.as_ref()),
+        Item::AutoContinue { ev, .. } => WorkRole::of_auto_continue(ev.state),
+        Item::TurnEnd { .. } => WorkRole::TurnEnd,
+        Item::Permission(_)
+        | Item::Question(_)
+        | Item::Error { .. }
+        | Item::Cleared { .. }
+        | Item::Flow(_)
+        | Item::Adopted(_)
+        | Item::Prior(_)
+        | Item::Forked { .. }
+        | Item::Spec(_) => WorkRole::Outside,
     }
-    let hidden = |it: &Item| it.hideable() && !matches!(it, Item::Tool(t) if running.contains(&t.id.as_str()));
-    let mut i = 0;
-    while i < items.len() {
-        if !hidden(&items[i]) {
-            i += 1;
-            continue;
+}
+
+/// Work마다의 보기 (세션마다, 블록 접힘처럼 `Transcript`에). 열쇠는 그 Work 첫 블록의 열쇠([`Transcript::block_key`]): Work의 첫 블록은
+/// Work가 생긴 뒤 바뀌지 않는다 (도는 턴에서 Work는 뒤로만 자란다)
+#[derive(Debug, Clone, Default)]
+pub struct WorkView {
+    /// 처음 모양([`WORK_FOLDED`])과 다르게 둔 Work
+    flipped: std::collections::HashSet<u64>,
+    /// 숨김(`transcript.toggle_work`) 동안 보이게 편 Work: 찾기·뛰기가 그 안 블록에 갔다. 숨김을 켜고 끌 때 지운다
+    revealed: std::collections::HashSet<u64>,
+    /// 숨김 동안 보이며 펴진, 접혀 있던 Work: 숨김을 켜고 끌 때 다시 접는다 (그 사이 사용자가 접거나 펴면 뺀다: 사용자가 정한 것)
+    unfolded: std::collections::HashSet<u64>,
+}
+
+impl WorkView {
+    pub fn folded(&self, key: u64) -> bool {
+        WORK_FOLDED != self.flipped.contains(&key)
+    }
+
+    pub fn revealed(&self, key: u64) -> bool {
+        self.revealed.contains(&key)
+    }
+
+    pub fn mark(&self, key: u64) -> WorkMark {
+        WorkMark { key, folded: self.folded(key), revealed: self.revealed(key) }
+    }
+
+    /// 접거나 편다 (사용자가 정한 것: 숨김 동안 보이며 펴진 것이어도 그대로 둔다). 바뀌었으면 true
+    pub fn set_folded(&mut self, key: u64, folded: bool) -> bool {
+        self.unfolded.remove(&key);
+        self.flip(key, folded)
+    }
+
+    fn flip(&mut self, key: u64, folded: bool) -> bool {
+        if self.folded(key) == folded {
+            return false;
         }
-        let end = (i..items.len()).find(|&j| !hidden(&items[j])).unwrap_or(items.len());
-        out[i] = Cover::Head(end - i);
-        for c in &mut out[i + 1..end] {
-            *c = Cover::Covered;
+        if folded == WORK_FOLDED {
+            self.flipped.remove(&key);
+        } else {
+            self.flipped.insert(key);
         }
-        i = end;
+        true
+    }
+
+    /// 숨김 동안 보이게 (그만두면 `false`로 되돌린다). 바뀌었으면 true
+    pub fn set_revealed(&mut self, key: u64, on: bool) -> bool {
+        if on {
+            self.revealed.insert(key)
+        } else {
+            self.revealed.remove(&key)
+        }
+    }
+
+    pub fn set_mark(&mut self, m: WorkMark) -> bool {
+        self.set_folded(m.key, m.folded) | self.set_revealed(m.key, m.revealed)
+    }
+
+    /// 숨김 동안 그 Work를 펼쳐 보인다 (찾기·뛰기가 그 안 블록에 갔다): 접혀 있었으면 숨김을 켜고 끌 때 다시 접는다. 바뀌었으면 true
+    pub fn reveal(&mut self, key: u64) -> bool {
+        let mut changed = self.revealed.insert(key);
+        if self.folded(key) {
+            self.flip(key, false);
+            self.unfolded.insert(key);
+            changed = true;
+        }
+        changed
+    }
+
+    /// 숨김 동안 편 것이 있나
+    pub fn has_revealed(&self) -> bool {
+        !self.revealed.is_empty() || !self.unfolded.is_empty()
+    }
+
+    /// 숨김을 켜고 끌 때: 숨김 동안 편 Work는 다시 숨고, 그때 펴진 접혀 있던 Work는 다시 접는다
+    pub fn clear_revealed(&mut self) {
+        self.revealed.clear();
+        for k in std::mem::take(&mut self.unfolded) {
+            self.flip(k, true);
+        }
+    }
+}
+
+/// Work 보기에서 블록 하나가 어떻게 보이나 ([`work_cover`])
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cover {
+    /// 그대로 보인다 (Work 밖이거나 편 Work)
+    Shown,
+    /// 접힌 Work(블록 n개)의 첫 블록: 흐린 한 줄 `⋯ Work · …`로 보인다
+    Head(usize),
+    /// 접힌 Work의 둘째부터: 줄이 없다 (접힌 줄이 첫 블록에 있다)
+    Covered,
+    /// 숨긴 Work의 블록: 줄이 없다 (자리 줄도 없다)
+    Hidden,
+}
+
+impl Cover {
+    /// 대화 창에 줄이 있나 (블록 이동이 서는 블록)
+    pub fn has_rows(self) -> bool {
+        matches!(self, Cover::Shown | Cover::Head(_))
+    }
+}
+
+/// 블록마다 [`Cover`]. `spans`는 Work 범위([`porchr_proto::work_spans`]), `key`는 블록의 열쇠, `hide`는 숨김
+pub fn work_cover(len: usize, spans: &[std::ops::Range<usize>], key: impl Fn(usize) -> u64, view: &WorkView, hide: bool) -> Vec<Cover> {
+    let mut out = vec![Cover::Shown; len];
+    for r in spans {
+        let k = key(r.start);
+        if hide && !view.revealed(k) {
+            out[r.clone()].fill(Cover::Hidden);
+        } else if view.folded(k) {
+            out[r.start] = Cover::Head(r.len());
+            out[r.start + 1..r.end].fill(Cover::Covered);
+        }
     }
     out
 }
@@ -318,8 +440,6 @@ pub struct ToolItem {
     pub images: Vec<ImageInfo>,
     /// 서브에이전트 안쪽 블록 (이 도구 호출이 부모다)
     pub children: Vec<Item>,
-    /// 도구 블록 숨기기(porchr#9) 동안에도 보인다: 찾기가 이 블록 안에서 맞았거나, 자리 줄을 폈다. 숨기기를 켜고 끌 때 지운다
-    pub revealed: bool,
 }
 
 impl ToolItem {
@@ -338,7 +458,6 @@ impl ToolItem {
             raw_output: None,
             images: vec![],
             children: vec![],
-            revealed: false,
         }
     }
 }
@@ -693,19 +812,12 @@ impl Item {
     }
 
     pub fn fold(&self) -> Fold {
-        Fold { collapsed: self.collapsed(), full: matches!(self, Item::Tool(t) if t.full), revealed: matches!(self, Item::Tool(t) if t.revealed) }
-    }
-
-    /// 도구 블록 숨기기(porchr#9)가 숨기는 블록인가: 끝난 도구 블록 (Bash 포함, 서브에이전트 블록도). 도는 도구·실패한 도구·상태를 모르는
-    /// 도구는 늘 보인다 (권한 요청·질문은 다른 블록이라 늘 보인다). 찾기 등으로 편 블록(`revealed`)도 보인다
-    pub fn hideable(&self) -> bool {
-        matches!(self, Item::Tool(t) if t.status == ToolCallStatus::Completed && !t.revealed)
+        Fold { collapsed: self.collapsed(), full: matches!(self, Item::Tool(t) if t.full) }
     }
 
     pub fn set_fold(&mut self, f: Fold) {
         if let Item::Tool(t) = self {
             t.full = f.full;
-            t.revealed = f.revealed;
         }
         if let Some(c) = self.collapsed_mut() {
             *c = f.collapsed;
@@ -780,6 +892,21 @@ pub struct Transcript {
     pub rewound_images: Vec<UserImage>,
     /// 지금 이벤트가 새 블록이 되지 않고 이 블록 안에 붙었다 (spec 블록의 기록 줄: 그 seq를 블록에 남긴다)
     absorbed: Option<usize>,
+    /// 작업 과정(Work)마다의 접힘과 숨김 동안 편 것 (판: 대화 창이 덮개를 다시 셀지 본다)
+    pub work: crate::tracked::Tracked<WorkView>,
+    /// 부모 도구를 못 찾아 맨 위 블록이 된 서브에이전트 안쪽 블록 (그 블록을 만든 이벤트의 seq): 블록에는 `_meta`가 남지 않아 따로 둔다.
+    /// 그 이벤트의 역할처럼 Work다 ([`Transcript::block_role`])
+    inner: std::collections::HashSet<u64>,
+    /// Work 범위와 블록마다 덮개를 담아 둔 것 ([`Transcript::work_layout`]). 대화 글에 두어 다른 세션을 보이는 window를 그릴 때 서로 지우지 않는다
+    work_cache: std::cell::RefCell<Option<WorkCache>>,
+}
+
+/// Work 범위와 블록마다 덮개 (열쇠: 블록 판·블록 수·seq 수·마지막 seq·Work 보기의 판·숨김)
+#[derive(Debug)]
+struct WorkCache {
+    key: (u64, usize, usize, u64, u64, bool),
+    spans: std::rc::Rc<Vec<std::ops::Range<usize>>>,
+    cover: std::rc::Rc<Vec<Cover>>,
 }
 
 impl Transcript {
@@ -790,7 +917,14 @@ impl Transcript {
             return false;
         }
         self.last_seq = ev.seq;
+        // 서브에이전트 안쪽 이벤트: 부모 도구 블록을 못 찾으면 맨 위 블록이 된다 (사용자 조각은 부모가 있어도 맨 위 블록이다: 코어는 내지
+        // 않지만 proto 규칙은 Work로 본다)
+        let mut inner = false;
         if let Some(t) = ev.typed() {
+            inner = match &t.body {
+                EventBody::UserMessageChunk(c) => c.parent_tool_call_id().is_some(),
+                body => parent_of(body).is_some(),
+            };
             if let EventBody::SessionState(SessionStatePatch { state: Some(s), .. }) = &t.body {
                 let was = self.status.state.is_some_and(|x| x.in_turn());
                 if !s.in_turn() {
@@ -829,6 +963,9 @@ impl Transcript {
             }
         }
         // 이 이벤트가 만든 블록 (블록은 뒤에 붙기만 한다)
+        if inner && self.seqs.len() < self.items.len() {
+            self.inner.insert(ev.seq);
+        }
         while self.seqs.len() < self.items.len() {
             self.seqs.push(ev.seq);
         }
@@ -884,6 +1021,40 @@ impl Transcript {
             Item::Output(o) => o.kind == AgentOutputKind::Interrupted,
             _ => false,
         }
+    }
+
+    /// 블록 i의 열쇠: 그 블록을 만든 이벤트의 seq (되감기로 블록 번호가 바뀌어도 그대로). seq 없이 만든 블록(시험)은 번호
+    pub fn block_key(&self, i: usize) -> u64 {
+        self.seqs.get(i).copied().unwrap_or(i as u64)
+    }
+
+    /// 블록 i의 Work 역할: 블록 종류로 ([`work_role`]). 부모 도구를 못 찾아 맨 위 블록이 된 서브에이전트 안쪽 것은 그 이벤트의 역할처럼 Work
+    pub fn block_role(&self, i: usize) -> WorkRole {
+        if self.inner.contains(&self.block_key(i)) {
+            WorkRole::Work
+        } else {
+            work_role(&self.items[i])
+        }
+    }
+
+    /// 블록 목록의 Work 범위들 (porchr-proto 규칙, 차례대로)
+    pub fn work_spans(&self) -> Vec<std::ops::Range<usize>> {
+        let roles: Vec<WorkRole> = (0..self.items.len()).map(|i| self.block_role(i)).collect();
+        porchr_proto::work_spans(&roles)
+    }
+
+    /// Work 범위와 블록마다 덮개 (`hide`: 숨김). 블록 판·seq·Work 보기·숨김이 같으면 담아 둔 것 (그리기·키마다 여러 번 센다)
+    #[allow(clippy::type_complexity)]
+    pub fn work_layout(&self, hide: bool) -> (std::rc::Rc<Vec<std::ops::Range<usize>>>, std::rc::Rc<Vec<Cover>>) {
+        let key = (self.items.generation(), self.items.len(), self.seqs.len(), self.last_seq, self.work.generation(), hide);
+        if let Some(c) = self.work_cache.borrow().as_ref().filter(|c| c.key == key) {
+            return (c.spans.clone(), c.cover.clone());
+        }
+        let spans = self.work_spans();
+        let cover = work_cover(self.items.len(), &spans, |i| self.block_key(i), &self.work, hide);
+        let (spans, cover) = (std::rc::Rc::new(spans), std::rc::Rc::new(cover));
+        *self.work_cache.borrow_mut() = Some(WorkCache { key, spans: spans.clone(), cover: cover.clone() });
+        (spans, cover)
     }
 
     /// 이 seq의 이벤트가 든 블록: 그 seq 이하에서 시작한 마지막 블록. 아직 받지 않은 seq거나 첫 블록보다 앞이면 None
@@ -1900,6 +2071,231 @@ pub mod tests {
         let mut q = Transcript::default();
         feed(&mut q, vec![mail("l1", "prev-1", SessionMessageKind::Handoff, "보고")]);
         assert!(matches!(&q.items[0], Item::Message(m) if m.handoff.is_none()));
+    }
+
+    /// 대화 창 블록의 작업 과정 역할(`work_role`)이 그 블록을 만든 이벤트의 역할(porchr-proto `work_role`)과 같다 (porchr#62): 블록을 만드는
+    /// 종류마다, 그리고 공통 녹화 전부. 블록을 만들지 않는 이벤트(상태, spec 블록에 붙는 기록 줄 …)는 맞댈 블록이 없다
+    #[test]
+    fn block_work_roles_match_event_roles() {
+        use porchr_proto::{AgentOutput, AgentSessionAdopted, AutoContinueState, ErrorEvent, HandoffBy, PriorConversation, SessionCleared, SessionForked, TurnEnded};
+        fn check(t: &mut Transcript, ev: &RawEvent, what: &str) -> bool {
+            let before = t.items.len();
+            t.apply(ev);
+            let want = ev.typed().unwrap().body.work_role();
+            for i in before..t.items.len() {
+                assert_eq!(t.block_role(i), want, "{what}: 블록 {i} {:?}", t.items[i]);
+            }
+            t.items.len() > before
+        }
+        let out = |kind: AgentOutputKind, meta: Option<Value>| EventBody::AgentOutput(AgentOutput { kind, source: "s".into(), text: Some("x".into()), raw: Value::Null, meta });
+        let tool = serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "tc1", "title": "Read"}})).unwrap();
+        let spec = porchr_proto::AgentSpecChanged {
+            phase: porchr_proto::SpecPhase::Requested,
+            spec: porchr_proto::SpecValues { model: Some("sonnet".into()), effort: None, permission_mode: None },
+            previous: None,
+            by: Some("porchr-ui".into()),
+            delivery: Some(porchr_proto::SpecDelivery::Now),
+            reported: None,
+            model_differs: false,
+            effort_differs: false,
+            failed: vec![],
+            error: None,
+        };
+        let mut bodies = vec![
+            EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))),
+            agent("글", Some("a1")),
+            EventBody::AgentThoughtChunk(ContentChunk::text("생각", Some("t1".into()))),
+            tool,
+            EventBody::Plan(Plan { entries: vec![] }),
+            EventBody::TurnEnded(TurnEnded::new("end_turn", false)),
+            EventBody::Error(ErrorEvent { message: "오류".into() }),
+            mail("l1", "peer", SessionMessageKind::Message, "받은 글"),
+            EventBody::SessionCleared(SessionCleared { cleared_to: Some("n".into()), ..Default::default() }),
+            handoff("prev", "s", HandoffBy::Agent, false),
+            auto(AutoContinueState::Waiting, None, None),
+            auto(AutoContinueState::Continued, Some(1), None),
+            auto(AutoContinueState::Stopped, None, Some(porchr_proto::AutoContinueStop::CoreRestarted)),
+            EventBody::AgentSessionAdopted(AgentSessionAdopted { agent_session_id: "a".into(), cwd: "/w".into(), fork: false, title: None }),
+            EventBody::PriorConversation(PriorConversation { agent_session_id: "a".into(), text: Some("앞".into()), default_filename: None, error: None }),
+            EventBody::SessionForked(SessionForked { forked_from: Some("f".into()), ..Default::default() }),
+            EventBody::AgentSpec(spec),
+            // 다른 세션에서 받은 글은 밖, 같은 세션 서브에이전트가 보낸 글은 알림, 부모 도구를 못 찾은 서브에이전트 안쪽 출력은 Work
+            out(AgentOutputKind::PeerMessage, Some(serde_json::json!({"porchr": {"peer": {"cli": "Claude Code", "from": "x"}}}))),
+            out(AgentOutputKind::PeerMessage, Some(serde_json::json!({"porchr": {"peer": {"cli": "Claude Code", "task": "a1"}}}))),
+            out(AgentOutputKind::Hook, Some(serde_json::json!({"porchr": {"parentToolCallId": "gone"}}))),
+        ];
+        // 부모 도구를 못 찾은 서브에이전트 안쪽 글·생각·사용자 조각·도구 호출도 Work (맨 위 블록이 된다)
+        let gone = serde_json::json!({"porchr": {"parentToolCallId": "gone"}});
+        let inner = |t: &str, id: &str| {
+            let mut c = ContentChunk::text(t, Some(id.into()));
+            c.meta = Some(gone.clone());
+            c
+        };
+        bodies.extend([
+            EventBody::AgentMessageChunk(inner("안쪽 글", "im")),
+            EventBody::AgentThoughtChunk(inner("안쪽 생각", "it")),
+            EventBody::UserMessageChunk(inner("안쪽 사용자 조각", "iu")),
+            serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "it1", "title": "Read", "_meta": gone}})).unwrap(),
+        ]);
+        use AgentOutputKind::*;
+        for k in [TaskNotification, Hook, CliText, Interrupted, Stderr, UnsupportedRequest, Unlisted, PeerMessage, Unknown] {
+            bodies.push(out(k, None));
+        }
+        let mut t = Transcript::default();
+        for b in bodies {
+            let what = format!("{b:?}");
+            let ev = raw(t.last_seq + 1, b);
+            assert!(check(&mut t, &ev, &what), "블록을 만든다: {what}");
+        }
+        for name in ["multiturn", "markdown", "subagent", "plan", "permission", "question", "interrupt"] {
+            let mut t = Transcript::default();
+            for ev in fixture(name) {
+                check(&mut t, &ev, name);
+            }
+        }
+    }
+
+    /// 부모 도구를 못 찾아 맨 위 블록이 된 서브에이전트 안쪽 글·생각·사용자 조각도 proto(다른 세션의 대화 읽기)처럼 Work다 (porchr#62):
+    /// 블록으로 센 Work 범위와 이벤트 역할로 센 범위가 같다
+    #[test]
+    fn orphan_subagent_chunks_are_work() {
+        let inner = serde_json::json!({"porchr": {"parentToolCallId": "gone"}});
+        let chunk = |t: &str, id: &str| {
+            let mut c = ContentChunk::text(t, Some(id.into()));
+            c.meta = Some(inner.clone());
+            c
+        };
+        let tool = serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "t1", "title": "Read"}})).unwrap();
+        for orphan in [
+            EventBody::AgentMessageChunk(chunk("서브에이전트 안쪽 글", "m9")),
+            EventBody::AgentThoughtChunk(chunk("서브에이전트 안쪽 생각", "t9")),
+            EventBody::UserMessageChunk(chunk("서브에이전트에 준 글", "u9")),
+        ] {
+            let bodies = vec![
+                EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))),
+                tool.clone(),
+                orphan.clone(),
+                agent("끝 글", Some("m2")),
+                EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)),
+            ];
+            let roles: Vec<WorkRole> = bodies.iter().map(|b| b.work_role()).collect();
+            let mut t = Transcript::default();
+            feed(&mut t, bodies);
+            assert_eq!(t.items.len(), 5, "{:?}", t.items);
+            assert_eq!(t.work_spans(), porchr_proto::work_spans(&roles), "{orphan:?}");
+        }
+    }
+
+    /// Work 범위: 도는 턴에서 마지막 글은 Work 밖이다가 도구가 오면 든다, 권한 요청이 Work를 가른다, 턴 끝 줄은 늘 밖 (porchr#62)
+    #[test]
+    fn work_spans_follow_the_running_turn() {
+        let tool = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": "Read"}})).unwrap();
+        let mut t = Transcript::default();
+        feed(&mut t, vec![EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))), tool("t1"), agent("중간 글", Some("a1"))]);
+        assert_eq!(t.work_spans(), vec![1..2], "지금까지의 마지막 글은 밖");
+        feed(&mut t, vec![tool("t2")]);
+        assert_eq!(t.work_spans(), vec![1..4], "뒤에 도구가 오면 그 글도 Work에");
+        let perm = fixture("permission").into_iter().find(|e| e.kind == "permission_request").unwrap().typed().unwrap().body;
+        feed(&mut t, vec![perm, tool("t3"), agent("끝 글", Some("a2")), EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false))]);
+        assert_eq!(t.work_spans(), vec![1..4, 5..6], "권한 요청이 Work를 가른다, 마지막 글·턴 끝은 밖");
+        // 열쇠는 Work 첫 블록의 seq (블록 번호가 아니라)
+        assert_eq!(t.block_key(1), t.seqs[1]);
+    }
+
+    /// 에이전트 CLI의 메시지가 아닌 출력(알림 블록)은 그 턴을 연 글과 마지막 글 사이면 Work 안이다 (porchr#62): 사용자 글 뒤 훅 출력,
+    /// 마지막 도구와 마지막 글 사이의 백그라운드 작업 알림. 마지막 글 뒤(멈춤 글 등)와 여는 글 없이 턴을 연 알림은 밖
+    #[test]
+    fn notices_between_the_opening_and_the_last_text_are_work() {
+        let out = |kind: AgentOutputKind| EventBody::AgentOutput(porchr_proto::AgentOutput { kind, source: "s".into(), text: Some("x".into()), raw: Value::Null, meta: None });
+        let tool = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": "Read"}})).unwrap();
+        let mut t = Transcript::default();
+        feed(
+            &mut t,
+            vec![
+                EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))),
+                out(AgentOutputKind::Hook),
+                tool("t1"),
+                out(AgentOutputKind::TaskNotification),
+                agent("끝 글", Some("m1")),
+                out(AgentOutputKind::Interrupted),
+                EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)),
+                out(AgentOutputKind::TaskNotification),
+                tool("t2"),
+                agent("둘째 끝 글", Some("m2")),
+            ],
+        );
+        assert_eq!(t.items.len(), 10);
+        assert_eq!(t.work_spans(), vec![1..4, 8..9], "훅 출력·도구 뒤 알림은 안, 마지막 글 뒤와 턴을 연 알림은 밖");
+    }
+
+    /// 도구·생각 없이 답만 한 턴도 여는 글과 마지막 글 사이의 알림(훅 출력, 스킬 본문)은 Work다. porchr 줄(spec 바꿈 …)은 턴을 열지
+    /// 않는다: 쉬는 동안 남은 그 줄 뒤에 에이전트가 스스로 연 턴의 알림은 밖. 받은 글·자동 이어 가기로 연 턴은 여는 글처럼 (porchr#62)
+    #[test]
+    fn notices_in_a_turn_without_tools_and_only_openers_open() {
+        use porchr_proto::{AutoContinueState, SessionMessageKind, SpecDelivery, SpecPhase, SpecValues};
+        let out = |kind: AgentOutputKind| EventBody::AgentOutput(porchr_proto::AgentOutput { kind, source: "s".into(), text: Some("x".into()), raw: Value::Null, meta: None });
+        let tool = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": "Read"}})).unwrap();
+        let end = || EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false));
+        let spec = porchr_proto::AgentSpecChanged {
+            phase: SpecPhase::Requested,
+            spec: SpecValues { model: Some("sonnet".into()), effort: None, permission_mode: None },
+            previous: None,
+            by: Some("porchr-ui".into()),
+            delivery: Some(SpecDelivery::Now),
+            reported: None,
+            model_differs: false,
+            effort_differs: false,
+            failed: vec![],
+            error: None,
+        };
+        let mut t = Transcript::default();
+        feed(
+            &mut t,
+            vec![
+                // 0 질문, 1 훅 출력, 2 답, 3 턴 끝: 도구 없는 턴의 훅 출력은 Work
+                EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))),
+                out(AgentOutputKind::Hook),
+                agent("답", Some("m1")),
+                end(),
+                // 4 spec 줄, 5 알림, 6 도구, 7 글, 8 턴 끝: porchr 줄 뒤 에이전트가 스스로 연 턴의 알림은 밖
+                EventBody::AgentSpec(spec),
+                out(AgentOutputKind::TaskNotification),
+                tool("t1"),
+                agent("스스로 한 일", Some("m2")),
+                end(),
+                // 9 받은 글, 10 스킬 본문, 11 답, 12 턴 끝: 받은 글로 연 턴도
+                mail("l1", "peer", SessionMessageKind::Message, "받은 글"),
+                out(AgentOutputKind::CliText),
+                agent("받은 글에 답", Some("m3")),
+                end(),
+                // 13 자동 이어 가기(이어 갔다), 14 훅 출력, 15 답: 이어 간 줄도 턴을 연다
+                auto(AutoContinueState::Continued, Some(1), None),
+                out(AgentOutputKind::Hook),
+                agent("이어 간 답", Some("m4")),
+            ],
+        );
+        assert_eq!(t.items.len(), 16, "{:?}", t.items);
+        assert_eq!(t.work_spans(), vec![1..2, 6..7, 10..11, 14..15]);
+    }
+
+    /// Work 보기: 처음 모양 하나에서 접기·펴기, 숨김 동안 편 Work만 보인다, 덮개 (porchr#62)
+    #[test]
+    fn work_cover_folds_hides_and_reveals() {
+        let spans = vec![1..3, 4..5];
+        let key = |i: usize| i as u64 * 10;
+        let mut v = WorkView::default();
+        let c = |v: &WorkView, hide: bool| work_cover(6, &spans, key, v, hide);
+        assert_eq!(c(&v, false), vec![Cover::Shown; 6], "처음은 펼침 (Work가 없던 때와 같다)");
+        assert!(v.set_folded(10, true) && !v.set_folded(10, true));
+        assert_eq!(c(&v, false), vec![Cover::Shown, Cover::Head(2), Cover::Covered, Cover::Shown, Cover::Shown, Cover::Shown]);
+        assert_eq!(c(&v, true), vec![Cover::Shown, Cover::Hidden, Cover::Hidden, Cover::Shown, Cover::Hidden, Cover::Shown], "숨김: 줄 없음");
+        v.set_revealed(40, true);
+        assert_eq!(c(&v, true)[4], Cover::Shown, "숨김 동안 편 Work");
+        v.set_revealed(10, true);
+        assert_eq!(c(&v, true)[1], Cover::Head(2), "숨김 동안 편 Work도 접힘은 그대로");
+        v.clear_revealed();
+        assert!(c(&v, true)[1..3].iter().all(|x| *x == Cover::Hidden));
+        assert!(v.set_folded(10, false) && v.flipped.is_empty() == !WORK_FOLDED);
     }
 
     pub fn mail(id: &str, from: &str, kind: SessionMessageKind, text: &str) -> EventBody {

@@ -82,8 +82,8 @@ pub enum Action {
     BlockFoldStart,
     BlockFoldEnd,
     BlockReveal,
-    /// 끝난 도구 블록 숨기기를 켜고 끈다 (porchr#9): 이어진 숨긴 블록은 자리 줄 하나로 남는다
-    TranscriptToggleTools,
+    /// 작업 과정(Work) 숨김을 켜고 끈다 (porchr#62): 숨기면 Work가 줄 없이 빠지고 턴 끝 줄은 남는다
+    TranscriptToggleWork,
     /// 커서가 있는 블록의 원문(에이전트 글은 Markdown, 도구는 명령과 결과 전체)을 복사한다 (대화 창에서만)
     BlockYank,
     PermissionAllow,
@@ -360,7 +360,7 @@ impl Action {
         Action::BlockFoldStart,
         Action::BlockFoldEnd,
         Action::BlockReveal,
-        Action::TranscriptToggleTools,
+        Action::TranscriptToggleWork,
         Action::BlockYank,
         Action::PermissionAllow,
         Action::PermissionDeny,
@@ -515,7 +515,7 @@ impl Action {
             Action::BlockFoldStart => "block.fold_start",
             Action::BlockFoldEnd => "block.fold_end",
             Action::BlockReveal => "block.reveal",
-            Action::TranscriptToggleTools => "transcript.toggle_tools",
+            Action::TranscriptToggleWork => "transcript.toggle_work",
             Action::BlockYank => "block.yank",
             Action::PermissionAllow => "permission.allow",
             Action::PermissionDeny => "permission.deny",
@@ -681,7 +681,7 @@ impl Action {
             Action::BlockFoldStart => t!("keymap.block_fold_start"),
             Action::BlockFoldEnd => t!("keymap.block_fold_end"),
             Action::BlockReveal => t!("keymap.block_reveal"),
-            Action::TranscriptToggleTools => t!("keymap.transcript_toggle_tools"),
+            Action::TranscriptToggleWork => t!("keymap.transcript_toggle_work"),
             Action::BlockYank => t!("keymap.block_yank"),
             Action::PermissionAllow => t!("keymap.permission_allow"),
             Action::PermissionDeny => t!("keymap.permission_deny"),

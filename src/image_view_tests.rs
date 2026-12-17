@@ -554,3 +554,44 @@ fn session_switch_keeps_gfx() {
     assert_eq!(placeholders(&b).len(), 72, "세션을 바꾼 뒤에도 자리 글자");
     assert_eq!(cmds, "", "보낸 그림을 다시 보내지 않는다");
 }
+
+/// 접힌·숨긴 작업 과정(porchr#62) 안 블록의 seq에 붙은 상자는 그다음 보이는 줄에 (작업 과정 뒤 블록 사이 빈 줄: 마지막 글 바로 앞)
+#[test]
+fn box_in_folded_or_hidden_work_goes_to_the_next_row_shown() {
+    let (mut h, mut st, _d) = setup(
+        Mode::Tmux,
+        Some(
+            r#"
+        local IMG = porchr.image.load("pic.png")
+        porchr.on("tool_call", function(ev)
+          porchr.image.place(IMG, { win = "transcript", float = "right", anchor = ev.seq, width = 8, height = 2 })
+        end)
+    "#,
+        ),
+    );
+    let feed = |h: &mut PluginHost, st: &mut UiState, seq: u64, body: porchr_proto::EventBody| {
+        let v = serde_json::to_value(porchr_proto::Event { seq, session_id: "s".into(), ts: seq, body }).unwrap();
+        let ev: porchr_proto::RawEvent = serde_json::from_value(v).unwrap();
+        st.apply_event(&ev);
+        h.on_event(&ev, st);
+    };
+    use porchr_proto::{ContentChunk, EventBody};
+    let tool = serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "t1", "title": "읽기", "status": "completed"}})).unwrap();
+    feed(&mut h, &mut st, 1, EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))));
+    feed(&mut h, &mut st, 2, EventBody::AgentThoughtChunk(ContentChunk::text("생각", Some("t1".into()))));
+    feed(&mut h, &mut st, 3, tool);
+    feed(&mut h, &mut st, 4, EventBody::AgentMessageChunk(ContentChunk::text("답 글", Some("m1".into()))));
+    feed(&mut h, &mut st, 5, EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)));
+    assert_eq!(st.transcript.work_spans(), vec![1..3]);
+    let _ = draw(&mut h, &mut st);
+    let row_of = |st: &UiState, i: usize| st.body.row_of(st.body.item_start(i).unwrap());
+    assert_eq!(st.flow_boxes[0].top, row_of(&st, 2), "펼침: 도구 블록 줄에");
+    let k = st.transcript.block_key(1);
+    st.transcript.work.set_folded(k, true);
+    let _ = draw(&mut h, &mut st);
+    assert_eq!(st.flow_boxes[0].top + 1, row_of(&st, 3), "접힘: 접힌 줄 다음 줄 (마지막 글 앞 빈 줄)");
+    st.hide_work = true;
+    let _ = draw(&mut h, &mut st);
+    assert_eq!(row_of(&st, 3), 2, "숨김: 질문 다음 빈 줄 뒤가 마지막 글");
+    assert_eq!(st.flow_boxes[0].top + 1, row_of(&st, 3), "숨김: 질문 뒤 빈 줄 (마지막 글 앞)");
+}
