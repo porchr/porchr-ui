@@ -86,6 +86,9 @@ pub struct DeleteBatches {
     /// 연결 세대: 다시 붙을 때([`DeleteBatches::reconcile`])마다 는다
     generation: u64,
     batches: Vec<Batch>,
+    /// 마지막으로 목록을 다시 받았을 때([`DeleteBatches::reconcile`]) 목록으로 끝을 정한 세션: 그 뒤에 늦게 온 그 세션의 `sessions.removed`·
+    /// `sessions.delete_failed`(목록을 다시 읽은 연결에서는 그 답보다 먼저 와 쌓였던 알림이 뒤에 들어온다)는 이미 묶음 알림에 들었다
+    settled: HashSet<String>,
 }
 
 impl DeleteBatches {
@@ -151,6 +154,9 @@ impl DeleteBatches {
     pub fn removed(&mut self, session_id: &str, trash: Option<&str>) -> Option<Outcome> {
         // 받은 묶음이 먼저 (같은 세션을 뒤 묶음도 지울 줄 알 수 있다: 답 전에 적어 두는 것은 받은 묶음이 없을 때만)
         let Some(at) = self.batches.iter().position(|b| b.pending.contains(session_id)) else {
+            if self.settled.remove(session_id) {
+                return None;
+            }
             if let Some(b) = self.early(session_id) {
                 b.early_removed.insert(session_id.to_string(), trash.map(String::from));
             }
@@ -165,9 +171,13 @@ impl DeleteBatches {
         self.finish(at)
     }
 
-    /// 지우지 못했다 (`sessions.delete_failed`). 묶음에 없는 세션이면 `Err(())`: 부르는 쪽이 따로 알린다
+    /// 지우지 못했다 (`sessions.delete_failed`). 묶음에 없는 세션이면 `Err(())`: 부르는 쪽이 따로 알린다 (다시 받은 목록으로 이미 끝을 정한
+    /// 세션이면 알린 것이라 `Ok(None)`)
     pub fn failed(&mut self, session_id: &str, label: &str, message: &str) -> Result<Option<Outcome>, ()> {
         let Some(at) = self.batches.iter().position(|b| b.pending.contains(session_id)) else {
+            if self.settled.remove(session_id) {
+                return Ok(None);
+            }
             let Some(b) = self.early(session_id) else { return Err(()) };
             b.early_failed.insert(session_id.to_string(), format!("{label}: {message}"));
             return Ok(None);
@@ -178,10 +188,12 @@ impl DeleteBatches {
         Ok(self.finish(at))
     }
 
-    /// 세션 목록을 다시 받았다 (다시 붙었다). `look`: 그 세션이 목록에 있으면 (지우는 중인가, 보이는 이름). 기다리던 세션이 목록에 없으면
-    /// 끊긴 동안 지워진 것이고, 있는데 지우는 중이 아니면 끊긴 동안 못 지운 것이다 (그 `delete_failed`는 받지 못했다: 까닭은 `missed`)
+    /// 세션 목록을 다시 받았다 (다시 붙었다, 코어가 목록 알림을 버려 다시 읽었다). `look`: 그 세션이 목록에 있으면 (지우는 중인가, 보이는
+    /// 이름). 기다리던 세션이 목록에 없으면 그사이 지워진 것이고, 있는데 지우는 중이 아니면 그사이 못 지운 것이다 (그 `delete_failed`는 받지
+    /// 못했다: 까닭은 `missed`)
     pub fn reconcile(&mut self, look: impl Fn(&str) -> Option<(bool, String)>, missed: &str) -> Vec<Outcome> {
         self.generation += 1;
+        self.settled.clear();
         for b in &mut self.batches {
             let ids: Vec<String> = b.pending.iter().cloned().collect();
             for s in ids {
@@ -189,10 +201,12 @@ impl DeleteBatches {
                     None => {
                         b.pending.remove(&s);
                         b.done += 1;
+                        self.settled.insert(s);
                     }
                     Some((false, label)) => {
                         b.pending.remove(&s);
                         b.errors.push(format!("{label}: {missed}"));
+                        self.settled.insert(s);
                     }
                     Some((true, _)) => {}
                 }
@@ -337,6 +351,10 @@ mod tests {
         assert!(d.reconcile(look, "까닭을 받지 못했다").is_empty(), "s는 아직 지우는 중");
         let o = d.removed("s", Some("/st/trash/s")).unwrap();
         assert_eq!((o.done, o.errors), (2, vec!["셋째: 까닭을 받지 못했다".to_string()]));
+        // 목록을 다시 읽은 연결에서는 그 답보다 먼저 와 쌓였던 m·t의 끝 알림이 뒤에 들어온다: 이미 묶음 알림에 들었다 (따로 알리지 않는다)
+        assert_eq!(d.failed("t", "셋째", "못 옮겼다"), Ok(None));
+        assert_eq!(d.removed("m", Some("/st/trash/m")), None);
+        assert_eq!(d.failed("t", "셋째", "못 옮겼다"), Err(()), "한 번만 버린다");
     }
 
     #[test]

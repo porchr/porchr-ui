@@ -30,7 +30,7 @@ pub struct Sessions {
     /// 사용자가 이 화면에서 에이전트 프로세스를 닫은 세션 (`session.close_agent`): 그 프로세스가 끝나 끝남이 되면 턴 끝에 표시한다
     /// ([`Ended::closed`]: 스스로 닫은 것을 턴이 도중에 끝났다고 알리지 않게)
     closing: HashSet<String>,
-    /// 세션마다 받은 목록 값의 가장 큰 `last_seq`, 턴 끝으로 넘긴 값의 `last_seq`: 다시 붙을 때 목록(`set_all`)보다 먼저 와 쌓여 있던 옛 알림이
+    /// 세션마다 받은 목록 값의 가장 큰 `last_seq`, 턴 끝으로 넘긴 값의 `last_seq`: 목록을 다시 받을 때(`reload`) 그 답보다 먼저 와 쌓여 있던 옛 알림이
     /// 뒤에 들어와도 같은 턴 끝을 두 번 넘기거나 이미 답한 요청을 새 답 대기로 넘기지 않는다. 코어가 늦게 보낸 옛 값이라도 아직 넘기지 않은 턴
     /// 끝(쉼)이면 넘긴다 (다음 턴을 먼저 받았어도). `last_seq`가 0(이벤트가 없다)이면 가리지 않는다
     seen_seq: HashMap<String, u64>,
@@ -190,6 +190,8 @@ impl Sessions {
         match self.list.iter_mut().find(|i| i.session_id == info.session_id) {
             Some(_) if older => {}
             Some(old) => *old = info,
+            // 목록에서 빠진 세션의 옛 값 (지워졌다): 되살리지 않는다
+            None if older => {}
             None => self.list.push(info),
         }
         news
@@ -481,7 +483,7 @@ pub mod tests {
         assert_eq!(s.ended.len(), 1, "아직 턴 중이던 d는 그대로 턴 중");
     }
 
-    /// 다시 붙을 때 목록(`set_all`)보다 먼저 와 쌓여 있던 옛 목록 알림이 뒤에 들어와도 같은 턴 끝을 두 번 넘기지 않고, 이미 답한 권한 요청을
+    /// 목록을 다시 받을 때(`set_all`·`reload`) 그 답보다 먼저 와 쌓여 있던 옛 목록 알림이 뒤에 들어와도 같은 턴 끝을 두 번 넘기지 않고, 이미 답한 권한 요청을
     /// 새 답 대기로 넘기지 않는다 (세션의 `last_seq`로 가린다). 코어가 늦게 보낸 옛 값(쉼, 그 턴의 끝)은 아직 넘기지 않은 턴 끝이면 넘긴다
     #[test]
     fn older_list_notices_do_not_repeat_turn_ends_or_waits() {
