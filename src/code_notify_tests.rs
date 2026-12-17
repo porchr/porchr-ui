@@ -208,6 +208,118 @@ fn turn_end_waits_for_background_tasks() {
     assert_eq!(deferred(&h), 0, "버렸다");
 }
 
+/// main(보는 세션 "s")이 띄운 sub `id` (지금은 쉰다)
+fn spawn_sub(st: &mut UiState, id: &str, created: u64) {
+    st.sessions.update(porchr_proto::SessionInfo { parent_session_id: Some("s".into()), spawned_by: Some("s".into()), ..info(id, SessionState::Idle, created, created) });
+}
+
+/// 세션 `id`의 지금 값을 바꾼다: 상태, 턴(연 것·보낸 세션·끝 까닭), 우편함 글 수 (코어의 sessions.changed 하나)
+fn set_at(st: &mut UiState, id: &str, state: SessionState, t: Option<(TurnOpener, Option<&str>, Option<&str>)>, queued: u32) {
+    let mut i = st.sessions.get(id).cloned().unwrap();
+    i.state = state;
+    i.turn = t.map(|(opener, from, stop)| TurnInfo { opener, from_session_id: from.map(String::from), stop_reason: stop.map(String::from), is_error: false });
+    i.queued_messages = queued;
+    st.sessions.update(i);
+}
+
+/// main "s"가 sub `from`의 끝 보고로 연 턴을 마쳤다 (그 글을 꺼내 우편함은 비었다): 고리 한 번에 낸 데스크톱 알림
+fn report_turn(h: &mut PluginHost, st: &mut UiState, from: &str, stop: &str, is_error: bool) -> Vec<(String, String)> {
+    set_at(st, "s", SessionState::Running, Some((TurnOpener::Session, Some(from), None)), 0);
+    let mut i = st.sessions.get("s").cloned().unwrap();
+    i.state = SessionState::Idle;
+    i.turn = Some(TurnInfo { opener: TurnOpener::Session, from_session_id: Some(from.into()), stop_reason: Some(stop.into()), is_error });
+    st.sessions.update(i);
+    fire(h, st)
+}
+
+/// main이 sub에 맡긴 일 (porchr-code#6): main이 띄운 sub가 main이 보낸 글로 턴이 도는 동안(우편함에 그 글이 쌓였을 때도) 사용자 턴의 끝을
+/// 미루고, sub의 끝 보고로 이어 간 main 턴도 이어서 미뤘다가, main이 쉬고 우편함이 비고 일하는 sub가 없을 때 `턴과 sub 세션의 일이 끝났다`를
+/// 한 번. sub의 답 대기는 따로 알리고 미룬 것은 그대로, 사용자가 만든 sub·사용자가 sub에 보낸 글로 연 턴은 미루지 않는다
+#[test]
+fn turn_end_waits_for_the_subs_it_spawned() {
+    use TurnOpener::{Session, User};
+    let (mut h, mut st) = setup();
+    let done = || vec![("porchr · 세션 s".to_string(), "턴과 sub 세션의 일이 끝났다".to_string())];
+    let ended_now = || vec![("porchr · 세션 s".to_string(), "턴이 끝났다".to_string())];
+    spawn_sub(&mut st, "k", 3);
+    spawn_sub(&mut st, "j", 4);
+    fire(&mut h, &mut st);
+    // s의 턴이 k·j를 띄우고 끝났다: k는 첫 글로 도는 중, j는 첫 글이 우편함에 (아직 턴을 열지 않았다)
+    set_at(&mut st, "k", SessionState::Running, Some((Session, Some("s"), None)), 0);
+    set_at(&mut st, "j", SessionState::Idle, None, 1);
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 0), vec![], "sub가 일한다");
+    set_at(&mut st, "j", SessionState::Running, Some((Session, Some("s"), None)), 0);
+    set_at(&mut st, "j", SessionState::AwaitingPermission, Some((Session, Some("s"), None)), 0);
+    assert_eq!(fire(&mut h, &mut st), vec![], "sub의 답 대기는 따로 (보는 세션 것이 아니다), 미룬 것은 그대로");
+    // k가 끝났다: 끝 보고가 s 우편함에 먼저 들고, s가 그 글로 턴을 연다
+    set_at(&mut st, "s", SessionState::Idle, Some((User, None, Some("end_turn"))), 1);
+    set_at(&mut st, "k", SessionState::Idle, Some((Session, Some("s"), Some("end_turn"))), 0);
+    assert_eq!(fire(&mut h, &mut st), vec![], "끝 보고가 우편함에");
+    assert_eq!(report_turn(&mut h, &mut st, "k", "end_turn", false), vec![], "j가 아직 일한다");
+    // j도 끝나 그 보고로 s가 이어 간 턴이 끝났다: 한 번
+    set_at(&mut st, "s", SessionState::Idle, Some((Session, Some("k"), Some("end_turn"))), 1);
+    set_at(&mut st, "j", SessionState::Idle, Some((Session, Some("s"), Some("end_turn"))), 0);
+    assert_eq!(fire(&mut h, &mut st), vec![]);
+    assert_eq!(report_turn(&mut h, &mut st, "j", "end_turn", false), done());
+    assert_eq!(fire(&mut h, &mut st), vec![], "한 번만");
+    // sub가 끝 보고를 먼저 냈다 (s의 턴이 끝나기 전에 k가 끝나 보고가 우편함에): 이어 갈 턴이 있어 미룬다
+    set_at(&mut st, "k", SessionState::Idle, Some((Session, Some("s"), Some("end_turn"))), 0);
+    set_at(&mut st, "s", SessionState::Running, Some((User, None, None)), 1);
+    set_at(&mut st, "s", SessionState::Idle, Some((User, None, Some("end_turn"))), 1);
+    assert_eq!(fire(&mut h, &mut st), vec![], "끝 보고로 이어 갈 턴");
+    assert_eq!(report_turn(&mut h, &mut st, "k", "end_turn", false), done());
+    // 미루는 사이 사용자가 새 글을 보냈다: 그 턴의 끝이 미룬 것을 대신한다 (sub가 아직 일하면 미루고, 아니면 바로)
+    set_at(&mut st, "k", SessionState::Running, Some((Session, Some("s"), None)), 0);
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 0), vec![]);
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 0), vec![], "아직 k가 일한다: 하나로");
+    set_at(&mut st, "k", SessionState::Idle, Some((Session, Some("s"), Some("end_turn"))), 0);
+    assert_eq!(fire(&mut h, &mut st), done(), "끝 보고를 받지 않는 설정이면 k가 쉴 때");
+    // 사용자가 sub에 직접 보낸 글로 연 턴, 사용자가 만든 sub(띄운 세션이 없다)는 s의 일이 아니다
+    set_at(&mut st, "k", SessionState::Running, Some((User, None, None)), 0);
+    st.sessions.update(porchr_proto::SessionInfo { parent_session_id: Some("s".into()), turn: Some(TurnInfo { opener: Session, from_session_id: Some("s".into()), stop_reason: None, is_error: false }), ..info("u", SessionState::Running, 5, 5) });
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 0), ended_now());
+}
+
+/// sub에 맡긴 일과 같이 볼 것: 백그라운드 작업도 남았으면 알림 하나, 이어 간 main 턴이 오류로 끝나면 바로 알린다, main이 끝남·지우는 중이 되면
+/// 버린다, `notify_message_turn_end`를 켰으면 지금처럼(사용자 턴 끝을 바로, sub의 턴·이어 간 턴의 끝도)
+#[test]
+fn sub_wait_with_tasks_errors_and_message_turn_ends() {
+    use TurnOpener::Session;
+    let (mut h, mut st) = setup();
+    let t = |what: &str| vec![("porchr · 세션 s".to_string(), what.to_string())];
+    spawn_sub(&mut st, "k", 3);
+    let working = |st: &mut UiState| set_at(st, "k", SessionState::Running, Some((Session, Some("s"), None)), 0);
+    // 백그라운드 작업도 남았다: 둘 다 끝났을 때 하나
+    working(&mut st);
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 1), vec![]);
+    set_at(&mut st, "k", SessionState::Idle, Some((Session, Some("s"), Some("end_turn"))), 0);
+    assert_eq!(fire(&mut h, &mut st), vec![], "작업이 남았다");
+    let mut i = st.sessions.get("s").cloned().unwrap();
+    i.background_task_count = 0;
+    st.sessions.update(i);
+    assert_eq!(fire(&mut h, &mut st), t("턴과 sub 세션의 일이 끝났다"));
+    // 끝 보고로 이어 간 턴이 오류로 끝났다: 바로, 미룬 것은 버린다
+    working(&mut st);
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 0), vec![]);
+    assert_eq!(report_turn(&mut h, &mut st, "k", "max_turn_requests", true), t("턴이 오류로 끝났다"));
+    set_at(&mut st, "k", SessionState::Idle, Some((Session, Some("s"), Some("end_turn"))), 0);
+    assert_eq!(fire(&mut h, &mut st), vec![], "버렸다");
+    // 미루는 사이 main이 끝남이 됐다 (프로세스를 닫았다): 버린다
+    working(&mut st);
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 0), vec![]);
+    set_at(&mut st, "s", SessionState::Exited, Some((TurnOpener::User, None, Some("end_turn"))), 0);
+    set_at(&mut st, "k", SessionState::Idle, Some((Session, Some("s"), Some("end_turn"))), 0);
+    assert_eq!(fire(&mut h, &mut st), vec![]);
+    set_at(&mut st, "s", SessionState::Idle, Some((TurnOpener::User, None, Some("end_turn"))), 0);
+    assert_eq!(fire(&mut h, &mut st), vec![], "다시 쉬어도 알리지 않는다");
+    // notify_message_turn_end를 켰다: 지금처럼 사용자 턴 끝을 바로, 이어 간 턴의 끝도
+    st.notifier.message_turn_end = true;
+    working(&mut st);
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 0), t("턴이 끝났다"));
+    set_at(&mut st, "k", SessionState::Idle, Some((Session, Some("s"), Some("end_turn"))), 0);
+    assert_eq!(report_turn(&mut h, &mut st, "k", "end_turn", false), t("턴이 끝났다"));
+}
+
 /// 세션을 바꿔도 알림 설정은 설정 파일 값 그대로 (`porchr.state().notify`: 기본값으로 돌아가면 notify_turn_end = false가 풀린다)
 #[test]
 fn settings_survive_a_session_switch() {
