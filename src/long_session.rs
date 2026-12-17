@@ -27,9 +27,32 @@ pub fn long_session(id: &str, rounds: usize) -> Vec<RawEvent> {
 
 /// 긴 세션을 받은 상태 (대화 창 포커스)
 pub fn long_state(rounds: usize) -> UiState {
+    state_of_events(long_session("long", rounds))
+}
+
+/// [`long_session`]에서 판마다 도구 호출 id를 다르게 (같은 id는 앞 블록을 바꿔 둘째 판부터 도구 블록이 생기지 않는다): 도구·작업 과정이
+/// 판마다 새로 생기는 세션
+pub fn long_session_fresh_tools(id: &str, rounds: usize) -> Vec<RawEvent> {
+    let per = long_session(id, 1).len();
+    long_session(id, rounds)
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut e)| {
+            let r = i / per;
+            if r > 0 {
+                let p = serde_json::to_string(&e.payload).unwrap().replace("\"toolu_", &format!("\"toolu_r{r}_"));
+                e.payload = serde_json::from_str(&p).unwrap();
+            }
+            e
+        })
+        .collect()
+}
+
+/// 이벤트를 받은 상태
+pub fn state_of_events(events: Vec<RawEvent>) -> UiState {
     let mut s = UiState::new("long".into(), "/w".into(), None);
     s.ask_settle = std::time::Duration::ZERO;
-    for ev in long_session("long", rounds) {
+    for ev in events {
         s.apply_event(&ev);
     }
     s
@@ -234,7 +257,7 @@ mod tests {
         // PORCHR_LONG_EVENTS: 재 볼 세션의 events.jsonl (실제 세션 사본, 쉼표로 여럿). 없으면 녹화를 이어 붙인 세션
         let files: Vec<String> = std::env::var("PORCHR_LONG_EVENTS").map(|v| v.split(',').map(String::from).collect()).unwrap_or_default();
         let states: Vec<UiState> = if files.is_empty() {
-            [4, 12].into_iter().map(long_state).collect()
+            [4, 12].into_iter().map(long_state).chain([12].map(|r| state_of_events(long_session_fresh_tools("long", r)))).collect()
         } else {
             files.iter().map(|f| state_of(&std::fs::read_to_string(f).unwrap())).collect()
         };
@@ -250,6 +273,23 @@ mod tests {
                 s.apply_event(&RawEvent { session_id: "long".into(), ..ev });
             });
             println!("이벤트 {events}개, 블록 {}개: 가만히 {idle:.2}ms, 글 조각 {stream:.2}ms", s.transcript.items.len());
+            // 작업 과정(porchr#62)을 모두 접은 것과 숨긴 것
+            let spans = s.transcript.work_spans();
+            for r in &spans {
+                let k = s.transcript.block_key(r.start);
+                s.transcript.work.set_folded(k, true);
+            }
+            t.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+            let folded = per_draw(&mut s, &mut t, 30, |_, _| {});
+            s.hide_work = true;
+            t.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+            let hidden = per_draw(&mut s, &mut t, 30, |_, _| {});
+            let hidden_stream = per_draw(&mut s, &mut t, 30, |s, i| {
+                let seq = s.transcript.last_seq + 1;
+                let ev = crate::model::tests::raw(seq, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text(format!("조각 {i} "), Some("stream2".into()))));
+                s.apply_event(&RawEvent { session_id: "long".into(), ..ev });
+            });
+            println!("  작업 과정 {}개: 모두 접고 가만히 {folded:.2}ms, 숨기고 가만히 {hidden:.2}ms, 숨기고 글 조각 {hidden_stream:.2}ms", spans.len());
         }
     }
 }
