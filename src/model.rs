@@ -281,21 +281,21 @@ pub struct Opened {
 pub const WORK_FOLDED: bool = false;
 
 /// 대화 창 블록 하나가 Work 경계에서 하는 일. 규칙은 porchr-proto(`work_spans`)에 있고 여기는 블록 종류를 그 규칙의 이벤트 역할에 맞출
-/// 뿐이다 (서브에이전트 안쪽은 도구 블록 안에 들어 맨 위 블록이 아니다). 에이전트 출력은 종류·`_meta`로 이벤트와 같게 정한다
+/// 뿐이다 (서브에이전트 안쪽은 도구 블록 안에 들어 맨 위 블록이 아니다). 에이전트 출력·자동 이어 가기 줄은 종류·`_meta`·상태로 이벤트와
+/// 같게 정한다. 턴을 여는 글(사용자 글, 다른 세션이 보낸 글)은 Opener, 묻는 것·오류·porchr 줄은 턴을 열지 않는 Outside
 pub fn work_role(it: &Item) -> WorkRole {
     match it {
-        Item::User { .. } => WorkRole::Outside,
+        Item::User { .. } | Item::Message(_) => WorkRole::Opener,
         Item::Agent { .. } => WorkRole::Text,
         Item::Thought { .. } | Item::Tool(_) | Item::Plan { .. } => WorkRole::Work,
         Item::Output(o) => WorkRole::of_output(o.kind, o.meta.as_ref()),
+        Item::AutoContinue { ev, .. } => WorkRole::of_auto_continue(ev.state),
         Item::TurnEnd { .. } => WorkRole::TurnEnd,
         Item::Permission(_)
         | Item::Question(_)
         | Item::Error { .. }
-        | Item::Message(_)
         | Item::Cleared { .. }
         | Item::Flow(_)
-        | Item::AutoContinue { .. }
         | Item::Adopted(_)
         | Item::Prior(_)
         | Item::Forked { .. }
@@ -2113,6 +2113,8 @@ pub mod tests {
             EventBody::SessionCleared(SessionCleared { cleared_to: Some("n".into()), ..Default::default() }),
             handoff("prev", "s", HandoffBy::Agent, false),
             auto(AutoContinueState::Waiting, None, None),
+            auto(AutoContinueState::Continued, Some(1), None),
+            auto(AutoContinueState::Stopped, None, Some(porchr_proto::AutoContinueStop::CoreRestarted)),
             EventBody::AgentSessionAdopted(AgentSessionAdopted { agent_session_id: "a".into(), cwd: "/w".into(), fork: false, title: None }),
             EventBody::PriorConversation(PriorConversation { agent_session_id: "a".into(), text: Some("앞".into()), default_filename: None, error: None }),
             EventBody::SessionForked(SessionForked { forked_from: Some("f".into()), ..Default::default() }),
@@ -2224,6 +2226,56 @@ pub mod tests {
         );
         assert_eq!(t.items.len(), 10);
         assert_eq!(t.work_spans(), vec![1..4, 8..9], "훅 출력·도구 뒤 알림은 안, 마지막 글 뒤와 턴을 연 알림은 밖");
+    }
+
+    /// 도구·생각 없이 답만 한 턴도 여는 글과 마지막 글 사이의 알림(훅 출력, 스킬 본문)은 Work다. porchr 줄(spec 바꿈 …)은 턴을 열지
+    /// 않는다: 쉬는 동안 남은 그 줄 뒤에 에이전트가 스스로 연 턴의 알림은 밖. 받은 글·자동 이어 가기로 연 턴은 여는 글처럼 (porchr#62)
+    #[test]
+    fn notices_in_a_turn_without_tools_and_only_openers_open() {
+        use porchr_proto::{AutoContinueState, SessionMessageKind, SpecDelivery, SpecPhase, SpecValues};
+        let out = |kind: AgentOutputKind| EventBody::AgentOutput(porchr_proto::AgentOutput { kind, source: "s".into(), text: Some("x".into()), raw: Value::Null, meta: None });
+        let tool = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": "Read"}})).unwrap();
+        let end = || EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false));
+        let spec = porchr_proto::AgentSpecChanged {
+            phase: SpecPhase::Requested,
+            spec: SpecValues { model: Some("sonnet".into()), effort: None, permission_mode: None },
+            previous: None,
+            by: Some("porchr-ui".into()),
+            delivery: Some(SpecDelivery::Now),
+            reported: None,
+            model_differs: false,
+            effort_differs: false,
+            failed: vec![],
+            error: None,
+        };
+        let mut t = Transcript::default();
+        feed(
+            &mut t,
+            vec![
+                // 0 질문, 1 훅 출력, 2 답, 3 턴 끝: 도구 없는 턴의 훅 출력은 Work
+                EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))),
+                out(AgentOutputKind::Hook),
+                agent("답", Some("m1")),
+                end(),
+                // 4 spec 줄, 5 알림, 6 도구, 7 글, 8 턴 끝: porchr 줄 뒤 에이전트가 스스로 연 턴의 알림은 밖
+                EventBody::AgentSpec(spec),
+                out(AgentOutputKind::TaskNotification),
+                tool("t1"),
+                agent("스스로 한 일", Some("m2")),
+                end(),
+                // 9 받은 글, 10 스킬 본문, 11 답, 12 턴 끝: 받은 글로 연 턴도
+                mail("l1", "peer", SessionMessageKind::Message, "받은 글"),
+                out(AgentOutputKind::CliText),
+                agent("받은 글에 답", Some("m3")),
+                end(),
+                // 13 자동 이어 가기(이어 갔다), 14 훅 출력, 15 답: 이어 간 줄도 턴을 연다
+                auto(AutoContinueState::Continued, Some(1), None),
+                out(AgentOutputKind::Hook),
+                agent("이어 간 답", Some("m4")),
+            ],
+        );
+        assert_eq!(t.items.len(), 16, "{:?}", t.items);
+        assert_eq!(t.work_spans(), vec![1..2, 6..7, 10..11, 14..15]);
     }
 
     /// Work 보기: 처음 모양 하나에서 접기·펴기, 숨김 동안 편 Work만 보인다, 덮개 (porchr#62)
