@@ -2200,6 +2200,32 @@ pub mod tests {
         assert_eq!(t.block_key(1), t.seqs[1]);
     }
 
+    /// 에이전트 CLI의 메시지가 아닌 출력(알림 블록)은 그 턴을 연 글과 마지막 글 사이면 Work 안이다 (porchr#62): 사용자 글 뒤 훅 출력,
+    /// 마지막 도구와 마지막 글 사이의 백그라운드 작업 알림. 마지막 글 뒤(멈춤 글 등)와 여는 글 없이 턴을 연 알림은 밖
+    #[test]
+    fn notices_between_the_opening_and_the_last_text_are_work() {
+        let out = |kind: AgentOutputKind| EventBody::AgentOutput(porchr_proto::AgentOutput { kind, source: "s".into(), text: Some("x".into()), raw: Value::Null, meta: None });
+        let tool = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": "Read"}})).unwrap();
+        let mut t = Transcript::default();
+        feed(
+            &mut t,
+            vec![
+                EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))),
+                out(AgentOutputKind::Hook),
+                tool("t1"),
+                out(AgentOutputKind::TaskNotification),
+                agent("끝 글", Some("m1")),
+                out(AgentOutputKind::Interrupted),
+                EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)),
+                out(AgentOutputKind::TaskNotification),
+                tool("t2"),
+                agent("둘째 끝 글", Some("m2")),
+            ],
+        );
+        assert_eq!(t.items.len(), 10);
+        assert_eq!(t.work_spans(), vec![1..4, 8..9], "훅 출력·도구 뒤 알림은 안, 마지막 글 뒤와 턴을 연 알림은 밖");
+    }
+
     /// Work 보기: 처음 모양 하나에서 접기·펴기, 숨김 동안 편 Work만 보인다, 덮개 (porchr#62)
     #[test]
     fn work_cover_folds_hides_and_reveals() {
