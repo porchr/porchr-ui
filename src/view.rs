@@ -7228,6 +7228,28 @@ pub(crate) mod tests {
         }
     }
 
+    /// 도구 없는 도는 턴에서 알림만 든 작업 과정(질문 → 훅 출력 → 흐르는 답 글)의 접힌 줄은 "진행 중"이 아니다: 지금 흐르는 것은 마지막 글이다.
+    /// 작업 과정 뒤에 아직 마지막 글이 없을 때만 (porchr#62)
+    #[test]
+    fn running_mark_only_while_no_last_text_follows() {
+        let hook = EventBody::AgentOutput(porchr_proto::AgentOutput { kind: porchr_proto::AgentOutputKind::Hook, source: "s".into(), text: Some("훅 출력".into()), raw: serde_json::Value::Null, meta: None });
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        for b in [EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))), hook, EventBody::AgentMessageChunk(ContentChunk::text("흐르는 답", Some("m1".into())))] {
+            push(&mut s, b);
+        }
+        assert_eq!(s.transcript.work_spans(), vec![1..2]);
+        s.transcript.status.state = Some(porchr_proto::SessionState::Running);
+        let k = s.transcript.block_key(1);
+        s.transcript.work.set_folded(k, true);
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("⋯ 작업 과정 · 기타 1") && !scr.contains("진행 중"), "{scr}");
+        // 마지막 글이 아직 없으면(도구 뒤) 진행 중
+        let tool = serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "t1", "title": "읽기", "status": "pending"}})).unwrap();
+        push(&mut s, tool);
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("· 진행 중"), "{scr}");
+    }
+
     /// 도는 턴에서 고른 블록(지금까지의 마지막 글)이 다음 도구로 자라는 Work에 들면: 숨김이면 그 앞의 보이는 블록, 접힘이면 그 접힌 줄로
     /// 옮긴다 (블록 단위 조작. 줄 없는 블록에 남으면 ▌가 사라지고 Enter는 보이지 않는 블록을, y는 그 블록 하나만, k는 한 칸을 건너뛴다).
     /// 나눈 다른 window의 것은 sessionwin.rs

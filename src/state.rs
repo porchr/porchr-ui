@@ -2365,14 +2365,16 @@ impl UiState {
         spans.get(k).filter(|r| r.contains(&i)).cloned()
     }
 
-    /// 도는 턴의 마지막 Work의 첫 블록: 턴이 도는 중이고 그 Work 뒤에 턴 끝 줄이 없다 (접힌 줄의 "진행 중")
+    /// 도는 턴의 마지막 Work의 첫 블록: 턴이 도는 중이고 그 Work 뒤에 턴 끝 줄도 마지막 글도 아직 없다 (접힌 줄의 "진행 중". 흐르는 답 글은
+    /// 그 턴의 마지막 글이라 Work의 일이 아니다)
     pub(crate) fn running_work(&self) -> Option<usize> {
         if !self.transcript.status.state.is_some_and(|s| s.in_turn()) {
             return None;
         }
         let spans = self.work_layout().0;
         let last = spans.last()?;
-        let ended = self.transcript.items.get(last.end..).is_some_and(|rest| rest.iter().any(|it| matches!(it, Item::TurnEnd { .. })));
+        let t = &self.transcript;
+        let ended = (last.end..t.items.len()).any(|j| matches!(t.items[j], Item::TurnEnd { .. }) || t.block_role(j) == porchr_proto::WorkRole::Text);
         (!ended).then_some(last.start)
     }
 
