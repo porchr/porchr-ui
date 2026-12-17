@@ -2384,21 +2384,23 @@ impl UiState {
         self.work_cover().get(i).is_some_and(|c| *c != Cover::Shown)
     }
 
-    /// 블록 i가 든 Work를 보이게 한다: 접혔으면 펴고, 숨김 동안이면 그 Work만 보인다. 바뀌었으면 true
+    /// 블록 i가 든 Work를 보이게 한다: 접혔으면 펴고, 숨김 동안이면 그 Work만 펼쳐 보인다 (숨김을 켜고 끌 때 다시 숨고 접혀 있던 것은
+    /// 다시 접는다). 바뀌었으면 true
     pub(crate) fn show_work_at(&mut self, i: usize) -> bool {
         if !self.is_hidden(i) {
             return false;
         }
         let Some(r) = self.work_of(i) else { return false };
         let key = self.transcript.block_key(r.start);
-        let (reveal, unfold) = (self.hide_work && !self.transcript.work.revealed(key), self.transcript.work.folded(key));
-        if !reveal && !unfold {
-            return false;
+        let w = &self.transcript.work;
+        if self.hide_work {
+            if w.revealed(key) && !w.folded(key) {
+                return false;
+            }
+            self.transcript.work.reveal(key)
+        } else {
+            w.folded(key) && self.transcript.work.set_folded(key, false)
         }
-        let w = &mut *self.transcript.work;
-        w.set_revealed(key, reveal || w.revealed(key));
-        w.set_folded(key, false);
-        true
     }
 
     /// 블록 i로 뛰기 전에: 접힌·숨긴 Work 안이면 그 Work를 보이게 한다 (플러그인의 `transcript.jump`·백그라운드 작업 블록·세션 찾기 결과로 갈
@@ -2461,11 +2463,17 @@ impl UiState {
         }
     }
 
-    /// 작업 과정 숨김을 켜고 끈다 (`transcript.toggle_work`, porchr#62). 숨김 동안 찾기·뛰기로 편 Work도 다시 숨는다. 끄면 Work마다 펼침·접힘이
-    /// 그대로 돌아온다
+    /// 작업 과정 숨김을 켜고 끈다 (`transcript.toggle_work`, porchr#62). 숨김 동안 찾기·뛰기로 편 Work도 다시 숨고 그때 펴진 것은 다시 접힌다.
+    /// 끄면 Work마다 펼침·접힘이 그대로 돌아온다
     fn toggle_work(&mut self) {
         self.hide_work = !self.hide_work;
-        self.transcript.work.clear_revealed();
+        // 숨김은 그 porchr-ui 전체에 걸린다: 다른 window가 보이는 세션(든 상태)의 것도
+        if self.transcript.work.has_revealed() {
+            self.transcript.work.clear_revealed();
+        }
+        for p in self.held.values_mut().filter(|p| p.transcript.work.has_revealed()) {
+            p.transcript.work.clear_revealed();
+        }
         self.settle_cover();
         self.notify(if self.hide_work { t!("state.work_hidden") } else { t!("state.work_shown") });
     }

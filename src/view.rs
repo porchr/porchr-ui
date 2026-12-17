@@ -7156,6 +7156,52 @@ pub(crate) mod tests {
         assert!(!screen(&mut s, 80, 40).contains("읽기"), "숨김을 다시 켜면 다시 숨는다");
     }
 
+    /// 숨김 동안 찾기·뛰기로 편 Work는 숨김을 끄면(켜도) 원래 접힘으로 돌아온다 (그 사이 사용자가 접고 편 것은 그대로). 다른 window가 보이는
+    /// 세션(든 상태)의 드러냄도 지운다
+    #[test]
+    fn revealed_work_goes_back_to_its_fold_when_hiding_toggles() {
+        use crate::keymap::Action;
+        let mut s = work_state();
+        let _ = screen(&mut s, 80, 40);
+        let k = s.transcript.block_key(1);
+        s.transcript.work.set_folded(k, true);
+        s.hide_work = true;
+        s.transcript_goto(s.transcript.seqs[3]);
+        assert!(!s.transcript.work.folded(k) && screen(&mut s, 80, 40).contains("중간 글"), "뛰면 그 Work를 펼쳐 보인다");
+        s.handle(Action::TranscriptToggleWork);
+        assert!(!s.hide_work && s.transcript.work.folded(k), "숨김을 끄면 숨기기 전처럼 접힘");
+        assert!(screen(&mut s, 80, 40).contains("⋯ 작업 과정 · 도구 2"));
+        // 다시 켜고 뛴 뒤 켜 둔 채 끄고 켜도 (다시 숨는다) 접힘으로
+        s.handle(Action::TranscriptToggleWork);
+        s.transcript_goto(s.transcript.seqs[3]);
+        s.handle(Action::TranscriptToggleWork);
+        s.handle(Action::TranscriptToggleWork);
+        assert!(s.hide_work && s.transcript.work.folded(k) && !s.transcript.work.revealed(k));
+        // 드러낸 뒤 사용자가 접고 편 것은 그대로 (펼침)
+        s.transcript_goto(s.transcript.seqs[3]);
+        s.focus = WinName::TRANSCRIPT;
+        s.selected = 3;
+        s.handle(Action::BlockClose);
+        assert!(s.transcript.work.folded(k));
+        s.handle(Action::BlockToggle);
+        assert!(!s.transcript.work.folded(k));
+        s.handle(Action::TranscriptToggleWork);
+        assert!(!s.transcript.work.folded(k), "사용자가 편 것은 그대로");
+        // 다른 window가 보이는 세션(든 상태)의 드러냄도 숨김을 끄고 켤 때 지운다
+        let mut s = work_state();
+        let mut other = work_state();
+        let ko = other.transcript.block_key(1);
+        other.transcript.work.set_folded(ko, true);
+        other.hide_work = true;
+        other.show_work_at(2);
+        assert!(other.transcript.work.revealed(ko) && !other.transcript.work.folded(ko));
+        s.held.insert("other".into(), Box::new(other));
+        s.hide_work = true;
+        s.handle(Action::TranscriptToggleWork);
+        let w = &s.held["other"].transcript.work;
+        assert!(!w.revealed(ko) && w.folded(ko), "든 세션의 드러냄도 지우고 접힘으로");
+    }
+
     /// 도는 턴에서 고른 블록(지금까지의 마지막 글)이 다음 도구로 자라는 Work에 들면: 숨김이면 그 앞의 보이는 블록, 접힘이면 그 접힌 줄로
     /// 옮긴다 (블록 단위 조작. 줄 없는 블록에 남으면 ▌가 사라지고 Enter는 보이지 않는 블록을, y는 그 블록 하나만, k는 한 칸을 건너뛴다).
     /// 나눈 다른 window의 것은 sessionwin.rs

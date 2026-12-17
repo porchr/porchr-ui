@@ -311,6 +311,8 @@ pub struct WorkView {
     flipped: std::collections::HashSet<u64>,
     /// 숨김(`transcript.toggle_work`) 동안 보이게 편 Work: 찾기·뛰기가 그 안 블록에 갔다. 숨김을 켜고 끌 때 지운다
     revealed: std::collections::HashSet<u64>,
+    /// 숨김 동안 보이며 펴진, 접혀 있던 Work: 숨김을 켜고 끌 때 다시 접는다 (그 사이 사용자가 접거나 펴면 뺀다: 사용자가 정한 것)
+    unfolded: std::collections::HashSet<u64>,
 }
 
 impl WorkView {
@@ -326,8 +328,13 @@ impl WorkView {
         WorkMark { key, folded: self.folded(key), revealed: self.revealed(key) }
     }
 
-    /// 접거나 편다. 바뀌었으면 true
+    /// 접거나 편다 (사용자가 정한 것: 숨김 동안 보이며 펴진 것이어도 그대로 둔다). 바뀌었으면 true
     pub fn set_folded(&mut self, key: u64, folded: bool) -> bool {
+        self.unfolded.remove(&key);
+        self.flip(key, folded)
+    }
+
+    fn flip(&mut self, key: u64, folded: bool) -> bool {
         if self.folded(key) == folded {
             return false;
         }
@@ -352,8 +359,28 @@ impl WorkView {
         self.set_folded(m.key, m.folded) | self.set_revealed(m.key, m.revealed)
     }
 
+    /// 숨김 동안 그 Work를 펼쳐 보인다 (찾기·뛰기가 그 안 블록에 갔다): 접혀 있었으면 숨김을 켜고 끌 때 다시 접는다. 바뀌었으면 true
+    pub fn reveal(&mut self, key: u64) -> bool {
+        let mut changed = self.revealed.insert(key);
+        if self.folded(key) {
+            self.flip(key, false);
+            self.unfolded.insert(key);
+            changed = true;
+        }
+        changed
+    }
+
+    /// 숨김 동안 편 것이 있나
+    pub fn has_revealed(&self) -> bool {
+        !self.revealed.is_empty() || !self.unfolded.is_empty()
+    }
+
+    /// 숨김을 켜고 끌 때: 숨김 동안 편 Work는 다시 숨고, 그때 펴진 접혀 있던 Work는 다시 접는다
     pub fn clear_revealed(&mut self) {
         self.revealed.clear();
+        for k in std::mem::take(&mut self.unfolded) {
+            self.flip(k, true);
+        }
     }
 }
 
