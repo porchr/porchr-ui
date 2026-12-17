@@ -2416,7 +2416,7 @@ impl UiState {
     }
 
     /// 블록 i에 줄이 없으면 줄이 있는 블록: 접힌 Work의 둘째부터는 그 접힌 줄, 숨긴 Work는 그 앞(없으면 뒤) 보이는 블록
-    fn shown_block(&self, i: usize) -> usize {
+    pub(crate) fn shown_block(&self, i: usize) -> usize {
         let cover = self.work_cover();
         // 블록이 하나도 없는 대화 창 (새 세션에서 블록 이동): 그대로 (빈 목록의 [0]을 읽지 않게)
         if cover.is_empty() {

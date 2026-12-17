@@ -7202,6 +7202,32 @@ pub(crate) mod tests {
         assert!(!w.revealed(ko) && w.folded(ko), "든 세션의 드러냄도 지우고 접힘으로");
     }
 
+    /// 플러그인 `porchr.transcript.current_block()`은 대화 창의 동작을 지나지 않는다: 그리기 전에 고른 블록이 자란 작업 과정에 들었어도 줄
+    /// 있는 블록(숨긴 것이면 앞의 보이는 블록, 접힌 것이면 그 접힌 줄)을 준다 (porchr#62)
+    #[test]
+    fn current_block_is_a_shown_block() {
+        let tool = |id: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": "읽기", "status": "pending"}})).unwrap();
+        for hide in [true, false] {
+            let mut s = UiState::new("s".into(), CWD.into(), None);
+            for b in [EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))), tool("a"), EventBody::AgentMessageChunk(ContentChunk::text("지금까지 글", Some("m1".into())))] {
+                push(&mut s, b);
+            }
+            if hide {
+                s.hide_work = true;
+            } else {
+                let k = s.transcript.block_key(1);
+                s.transcript.work.set_folded(k, true);
+            }
+            let _ = screen(&mut s, 80, 30);
+            s.focus = WinName::TRANSCRIPT;
+            s.selected = 2;
+            push(&mut s, tool("b"));
+            let (seq, _, item) = s.current_block().unwrap();
+            let want = if hide { 0 } else { 1 };
+            assert_eq!((item, seq), (want, Some(s.transcript.seqs[want])), "숨김 {hide}");
+        }
+    }
+
     /// 도는 턴에서 고른 블록(지금까지의 마지막 글)이 다음 도구로 자라는 Work에 들면: 숨김이면 그 앞의 보이는 블록, 접힘이면 그 접힌 줄로
     /// 옮긴다 (블록 단위 조작. 줄 없는 블록에 남으면 ▌가 사라지고 Enter는 보이지 않는 블록을, y는 그 블록 하나만, k는 한 칸을 건너뛴다).
     /// 나눈 다른 window의 것은 sessionwin.rs
