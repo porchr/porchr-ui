@@ -237,7 +237,7 @@ fn work_part(turns: u32, background: u32) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::overlay::ConfirmOutcome;
     use crate::sessions::tests::info;
@@ -403,7 +403,7 @@ mod tests {
 
     /// 가짜 코어 (소켓 하나, 연결 하나): 받은 메서드를 적고 `answer(메서드, 그 메서드를 앞에 받은 수)`가 준 답(`result` 또는 `error`, null이면
     /// 답하지 않는다)을 보낸다. `core.shutdown`에 답했으면 소켓을 지운다 (코어가 꺼졌다)
-    fn fake_core(dir: &std::path::Path, answer: fn(&str, usize) -> serde_json::Value) -> (crate::app::App, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    pub(crate) fn fake_core(dir: &std::path::Path, answer: fn(&str, usize) -> serde_json::Value) -> (crate::app::App, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{BufRead, Write};
         let socket = dir.join("c.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();

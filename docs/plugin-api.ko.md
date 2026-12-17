@@ -627,7 +627,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `keys` | 누르는 중인 키(showcmd)나 which-key 데이터가 바뀔 때, 처음 한 번 | `showcmd` (`"d2"`나 nil), `pending` (= `porchr.keys.pending()`) |
 | `cursor` | Lua 창의 커서 줄이 바뀔 때 | `win`, `row` |
 | `scroll` | Lua 창의 맨 위 줄이 바뀔 때 (처음 열 때는 아니다) | `win`, `top` |
-| `sessions` | 세션 목록이 바뀌거나(백그라운드 작업 수·턴만 바뀌어도), 세션이 턴을 마쳤거나, 답 대기가 새로 생겼을 때 | `ended = { {session_id, state = "idle"·"exited", opener, from_session_id, stop_reason, is_error, background_task_count, closed} }` (지난번 뒤로 턴을 마친 세션, 보는 세션도. porchr-ui가 붙을 때 이미 쉬던 것은 아니다. 코어와 끊겼다 다시 붙으면 끊긴 사이 턴을 마친 세션(끊길 때 턴 중이었고 코어가 그 턴의 끝 까닭을 아는 것: 코어가 다시 떴으면 없다)도 온다. 한 턴의 끝은 한 번만 온다. 칸은 턴이 끝난 때의 값이다: 받을 때의 `porchr.sessions()`는 이미 다음 턴일 수 있다. `opener`·`from_session_id`·`stop_reason`·`is_error`는 그 턴의 `turn`(아래 `porchr.sessions()`), 옛 코어면 nil·false. 글을 보내지 못해 턴 없이 쉼으로 돌아왔으면 `stop_reason`이 nil. `closed` = 사용자가 이 porchr-ui에서 `session.close_agent`로 프로세스를 닫아 끝났다), `waits = { {session_id, request_id, kind = "permission"·"plan"·"held"·"question", text} }` (지난번 뒤로 새로 생긴 것) |
+| `sessions` | 세션 목록이 바뀌거나(백그라운드 작업 수·턴만 바뀌어도), 세션이 턴을 마쳤거나, 답 대기가 새로 생겼을 때 | `ended = { {session_id, state = "idle"·"exited", opener, from_session_id, stop_reason, is_error, background_task_count, closed} }` (지난번 뒤로 턴을 마친 세션, 보는 세션도. porchr-ui가 붙을 때 이미 쉬던 것은 아니다. 코어와 끊겼다 다시 붙거나 코어가 이 porchr-ui의 목록 알림을 버려(`changes.missed`: porchr-ui가 한동안 읽지 못했다) 목록을 다시 읽으면 그사이 턴을 마친 세션(그때 턴 중이었고 코어가 그 턴의 끝 까닭을 아는 것: 코어가 다시 떴으면 없다, 쉬던 세션이 그사이 턴을 열고 마치기까지 했으면 모른다)도 온다. 한 턴의 끝은 한 번만 온다. 칸은 턴이 끝난 때의 값이다: 받을 때의 `porchr.sessions()`는 이미 다음 턴일 수 있다. `opener`·`from_session_id`·`stop_reason`·`is_error`는 그 턴의 `turn`(아래 `porchr.sessions()`), 옛 코어면 nil·false. 글을 보내지 못해 턴 없이 쉼으로 돌아왔으면 `stop_reason`이 nil. `closed` = 사용자가 이 porchr-ui에서 `session.close_agent`로 프로세스를 닫아 끝났다), `waits = { {session_id, request_id, kind = "permission"·"plan"·"held"·"question", text} }` (지난번 뒤로 새로 생긴 것. porchr-ui가 처음 붙을 때 이미 기다리던 것은 없고, 다시 붙거나 목록을 다시 읽을 때 그사이 생긴 것은 온다) |
 | `status` | `porchr.status()`가 바뀔 때 (턴 중에는 1초마다) | |
 | `usage` | `porchr.usage()`가 바뀔 때 | |
 | `agents` | `porchr.agents()`가 바뀔 때 | |
@@ -783,7 +783,7 @@ UI의 사본:
 알림은 porchr-ui가 갖는다 (수준, 떠 있는 시간, 지난 200개).
 
 - `porchr.notify(msg, level?)`: `"info"`(기본), `"warn"`, `"error"`는 알림 창에 뜨고 `"debug"`는 지난 알림에만 남는다. 모르는 수준은 오류다.
-- `porchr.notify.history()` → `{ {id, level, msg, ttl_ms, age_ms} }`, 오래된 것부터 (지난 알림에만 남는 것은 `ttl_ms`가 0).
+- `porchr.notify.history()` → `{ {id, level, msg, ttl_ms, age_ms} }`, 오래된 것부터 (지난 알림에만 남는 것은 `ttl_ms`가 0). `porchr.desktop_notify`로 낸 데스크톱 알림도 `debug` 줄로 든다.
 - `porchr.notify.claim(id)`: 이 플러그인이 보인다. 아무 플러그인도 맡지 않은 떠 있을 알림은 porchr-ui가 창 없이 보인다 (최소판 상태 줄 끝, 없으면 맨 아래 줄 끝).
 
 ### 자동완성 메뉴·찾기 줄·which-key 창
@@ -866,4 +866,4 @@ porchr-ui의 슬래시 명령 거르기: 앞부분 → 가운데 → 띄엄띄�
 
 ### `porchr.desktop_notify(title, body?)`
 
-터미널 알림을 보낸다. 언제·어떤 글로 낼지는 플러그인이, 어떻게 낼지는 porchr-ui가 정한다 (`[ui] notify`: 벨, OSC 9, OSC 777, 끔. tmux 안이면 감싼다). 벨이면 글은 쓰지 않는다. 제어 문자는 빼고 `;`는 `,`로 바꾸고 글마다 200자까지. porchr-ui는 스스로 보내지 않는다: 턴 끝·답 대기 알림은 화면 플러그인(porchr-code의 `notify`)이 `porchr.state().notify`를 읽고 보낸다.
+터미널 알림을 보낸다. 언제·어떤 글로 낼지는 플러그인이, 어떻게 낼지는 porchr-ui가 정한다 (`[ui] notify`: 벨, OSC 9, OSC 777, 끔. tmux 안이면 감싼다). 벨이면 글은 쓰지 않는다. 제어 문자는 빼고 `;`는 `,`로 바꾸고 글마다 200자까지. porchr-ui는 스스로 보내지 않는다: 턴 끝·답 대기 알림은 화면 플러그인(porchr-code의 `notify`)이 `porchr.state().notify`를 읽고 보낸다. 부를 때마다 지난 알림(`porchr.notify.history()`, 목록 창 `notify.history`)에도 기록 수준(`debug`: 알림 창에는 뜨지 않는다)으로 `제목: 본문` 한 줄을 남긴다 (`[ui] notify = "off"`여도, 같은 것을 두 번 부르면 두 줄): 데스크톱 알림을 놓쳐도 porchr 안에서 다시 본다.
