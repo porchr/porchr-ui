@@ -783,7 +783,7 @@ UI의 사본:
 알림은 porchr-ui가 갖는다 (수준, 떠 있는 시간, 지난 200개).
 
 - `porchr.notify(msg, level?)`: `"info"`(기본), `"warn"`, `"error"`는 알림 창에 뜨고 `"debug"`는 지난 알림에만 남는다. 모르는 수준은 오류다.
-- `porchr.notify.history()` → `{ {id, level, msg, ttl_ms, age_ms} }`, 오래된 것부터 (지난 알림에만 남는 것은 `ttl_ms`가 0).
+- `porchr.notify.history()` → `{ {id, level, msg, ttl_ms, age_ms} }`, 오래된 것부터 (지난 알림에만 남는 것은 `ttl_ms`가 0). `porchr.desktop_notify`로 낸 데스크톱 알림도 `debug` 줄로 든다.
 - `porchr.notify.claim(id)`: 이 플러그인이 보인다. 아무 플러그인도 맡지 않은 떠 있을 알림은 porchr-ui가 창 없이 보인다 (최소판 상태 줄 끝, 없으면 맨 아래 줄 끝).
 
 ### 자동완성 메뉴·찾기 줄·which-key 창
@@ -866,4 +866,4 @@ porchr-ui의 슬래시 명령 거르기: 앞부분 → 가운데 → 띄엄띄�
 
 ### `porchr.desktop_notify(title, body?)`
 
-터미널 알림을 보낸다. 언제·어떤 글로 낼지는 플러그인이, 어떻게 낼지는 porchr-ui가 정한다 (`[ui] notify`: 벨, OSC 9, OSC 777, 끔. tmux 안이면 감싼다). 벨이면 글은 쓰지 않는다. 제어 문자는 빼고 `;`는 `,`로 바꾸고 글마다 200자까지. porchr-ui는 스스로 보내지 않는다: 턴 끝·답 대기 알림은 화면 플러그인(porchr-code의 `notify`)이 `porchr.state().notify`를 읽고 보낸다.
+터미널 알림을 보낸다. 언제·어떤 글로 낼지는 플러그인이, 어떻게 낼지는 porchr-ui가 정한다 (`[ui] notify`: 벨, OSC 9, OSC 777, 끔. tmux 안이면 감싼다). 벨이면 글은 쓰지 않는다. 제어 문자는 빼고 `;`는 `,`로 바꾸고 글마다 200자까지. porchr-ui는 스스로 보내지 않는다: 턴 끝·답 대기 알림은 화면 플러그인(porchr-code의 `notify`)이 `porchr.state().notify`를 읽고 보낸다. 부를 때마다 지난 알림(`porchr.notify.history()`, 목록 창 `notify.history`)에도 기록 수준(`debug`: 알림 창에는 뜨지 않는다)으로 `제목: 본문` 한 줄을 남긴다 (`[ui] notify = "off"`여도, 같은 것을 두 번 부르면 두 줄): 데스크톱 알림을 놓쳐도 porchr 안에서 다시 본다.

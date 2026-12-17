@@ -1258,6 +1258,9 @@ impl App {
                 return Flow::Continue;
             }
             Effect::DesktopNotify { title, body } => {
+                // 지난 알림에도 기록 수준으로 한 줄 (알림 창에는 띄우지 않는다): 데스크톱 알림을 놓쳤어도, 내보내지 않는 설정(`[ui] notify =
+                // "off"`)이어도 porchr 안에서 다시 본다
+                self.state.log(format!("{title}: {body}"));
                 if let Some(seq) = self.notifier.sequence_for(&title, &body) {
                     let mut out = std::io::stdout();
                     let _ = out.write_all(seq.as_bytes());
@@ -2353,5 +2356,19 @@ mod tests {
         assert_eq!(app.keymap_answer.as_deref(), Some("porchr-code.keymap"));
         assert!(app.state.history.iter().any(|n| n.level == crate::state::Level::Debug && n.msg.contains("다시 읽는다")), "지난 알림에 기록");
         assert_eq!(app.on_notification(missed()), vec![Effect::ReloadLists], "다 읽은 뒤에 또 빠지면 다시");
+    }
+
+    /// 데스크톱 알림(`porchr.desktop_notify`)은 지난 알림에도 기록 수준으로 `제목: 본문` 한 줄 (알림 창에는 뜨지 않는다). 내보내지 않는 설정이어도
+    #[tokio::test(flavor = "multi_thread")]
+    async fn desktop_notifications_are_kept_in_the_history() {
+        let dir = crate::testdir::TestDir::new("ui-desktop-history");
+        let (mut app, _seen) = crate::quit::tests::fake_core(&dir, reloaded);
+        app.notifier.mode = crate::sessions::NotifyMode::Off;
+        app.state.notice = None;
+        app.run_effect(Effect::DesktopNotify { title: "porchr · 세션 s".into(), body: "턴이 끝났다".into() }).await;
+        app.run_effect(Effect::DesktopNotify { title: "porchr · 세션 s".into(), body: "턴이 끝났다".into() }).await;
+        let last: Vec<(crate::state::Level, &str)> = app.state.history.iter().rev().take(2).map(|n| (n.level, n.msg.as_str())).collect();
+        assert_eq!(last, vec![(crate::state::Level::Debug, "porchr · 세션 s: 턴이 끝났다"); 2], "부른 대로 두 줄");
+        assert!(app.state.notice.is_none(), "알림 창에는 띄우지 않는다");
     }
 }

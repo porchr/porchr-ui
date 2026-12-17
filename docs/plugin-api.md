@@ -783,7 +783,7 @@ While it is open every key goes to it and the mouse is ignored. An answer is tak
 porchr-ui keeps notifications (level, how long they stay, the last 200).
 
 - `porchr.notify(msg, level?)`: `"info"` (default), `"warn"`, `"error"` show in the notification window; `"debug"` only goes to the history. An unknown level is an error.
-- `porchr.notify.history()` → `{ {id, level, msg, ttl_ms, age_ms} }`, oldest first (`ttl_ms` is 0 for history-only ones).
+- `porchr.notify.history()` → `{ {id, level, msg, ttl_ms, age_ms} }`, oldest first (`ttl_ms` is 0 for history-only ones). Desktop notifications sent with `porchr.desktop_notify` are in it as `debug` lines.
 - `porchr.notify.claim(id)`: this plugin shows it. A live notification no plugin claims is shown by porchr-ui without a window (at the end of the minimal status line, or of the bottom row).
 
 ### Completion menu, search line, which-key window
@@ -866,4 +866,4 @@ Draws Markdown the way the conversation pane does: a list of lines, each `{ {tex
 
 ### `porchr.desktop_notify(title, body?)`
 
-Sends a terminal notification. The plugin decides when and what; porchr-ui decides how (`[ui] notify`: a bell, OSC 9, OSC 777, or off) and wraps it inside tmux. With the bell no text is written. Control characters are removed, `;` becomes `,`, and each text stops at 200 characters. porchr-ui itself sends none: turn-end and answer-wait notifications come from a screen plugin (porchr-code's `notify`), which reads `porchr.state().notify`.
+Sends a terminal notification. The plugin decides when and what; porchr-ui decides how (`[ui] notify`: a bell, OSC 9, OSC 777, or off) and wraps it inside tmux. With the bell no text is written. Control characters are removed, `;` becomes `,`, and each text stops at 200 characters. porchr-ui itself sends none: turn-end and answer-wait notifications come from a screen plugin (porchr-code's `notify`), which reads `porchr.state().notify`. Each call also leaves one `title: body` line at the history level (`debug`: no notice window) in the notification history (`porchr.notify.history()`, list window `notify.history`), even with `[ui] notify = "off"` and twice if called twice: a missed desktop notification can be found again inside porchr.
