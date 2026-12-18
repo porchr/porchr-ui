@@ -1036,7 +1036,9 @@ impl PluginHost {
                     Binding::Action(n) => n.clone(),
                     _ => String::new(),
                 };
-                if name.is_empty() || !start_keys.iter().any(|(n, _, _)| *n == name) {
+                // 화면 플러그인 동작은 그것을 등록한 플러그인이 있을 때만 메뉴에 (없으면 그 키는 알리기만 한다)
+                let usable = !crate::keymap::screen_action(&name) || r.actions.iter().any(|a| a.name == name);
+                if usable && (name.is_empty() || !start_keys.iter().any(|(n, _, _)| *n == name)) {
                     start_keys.push((name, display_keys(&m.keys), self.describe(&r, m)));
                 }
             }
@@ -1090,7 +1092,8 @@ impl PluginHost {
             }
             rows.extend(crate::keymap::BUILTIN.iter().map(|(place, key, a)| [t!("plugin.place_builtin", place = place.label()).into_owned(), key.to_string(), a.label().to_string()]));
             for k in crate::keymap::builtin_start_keys() {
-                if !start_keys.iter().any(|(n, _, _)| *n == k.0) {
+                let usable = !crate::keymap::screen_action(&k.0) || r.actions.iter().any(|a| a.name == k.0);
+                if usable && !start_keys.iter().any(|(n, _, _)| *n == k.0) {
                     start_keys.push(k);
                 }
             }
@@ -3826,7 +3829,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 if let Some(k) = Action::from_name(&name).and_then(|a| crate::keymap::builtin_key_names().into_iter().find(|(x, _)| *x == a).map(|(_, k)| k)) {
                     return Ok(Some(k));
                 }
-                Ok(crate::keymap::BUILTIN.iter().find(|(_, _, a)| a.name() == name).map(|(_, k, _)| k.to_string()))
+                Ok(crate::keymap::BUILTIN.iter().find(|(p, _, a)| *p != crate::keymap::Place::Win(WinName::START) && a.name() == name).map(|(_, k, _)| k.to_string()))
             })?,
         )?;
     }
@@ -8391,7 +8394,9 @@ error('x')
         let mut h = plugin_src(
             r#"porchr.opt.builtin_keys = false
             porchr.mode.define('n', {})
+            porchr.action.register("session.pick", function() end)
             porchr.keymap.set("n", "F", "session.pick", { win = "start", desc = "찾기" })
+            porchr.keymap.set("n", "r", "session.recent", { win = "start" })
             porchr.keymap.set("n", "s", "snapshot.restore", { win = "start" })
             porchr.keymap.set("n", "Q", "quit", { win = "start" })
             porchr.keymap.set("n", "z", function() end, { win = "start", desc = "내 동작" })"#,
@@ -8407,12 +8412,15 @@ error('x')
             assert!(out.contains(want), "{want}: {out}");
         }
         assert!(!out.contains("새 세션"), "묶지 않은 동작은 빠진다: {out}");
+        assert!(!out.contains("최근 세션"), "등록한 플러그인이 없는 화면 플러그인 동작은 빠진다: {out}");
         assert!(!out.contains("┌"), "입력창이 없다: {out}");
         // 키: 시작 화면 window에 묶은 것
         assert_eq!(press(&mut h, &mut w, "Q"), vec![Effect::Quit]);
         // 꾸미기 고리: start_title은 제목만, start는 모든 줄 (ctx.title·items)
         let mut h = plugin_src(
             r#"porchr.mode.define('n', {})
+            porchr.action.register("session.pick", function() end)
+            assert(porchr.keymap.lookup("canvas.pick") == nil, "시작 화면 키는 lookup이 돌려주지 않는다")
             porchr.transcript.decorate("start_title", function(ctx) return { { { "야옹 " .. ctx.default[1][1][1], "Info" } } } end)
             porchr.transcript.decorate("start", function(ctx)
               local out = { ctx.title[1] }
@@ -8429,6 +8437,7 @@ error('x')
         for want in ["야옹 porchr", "f → 세션 찾기", "s → Restore (없음)", "q → 나가기", "폴더 /w/proj 없음"] {
             assert!(out.contains(want), "{want}: {out}");
         }
+        assert!(!out.contains("c → "), "등록한 플러그인이 없는 화면 플러그인 동작(canvas.pick)은 메뉴에 없다: {out}");
         w.restore_ready = true;
         let out = crate::view::screen(&mut w, 80, 24);
         assert!(out.contains("s → Restore") && !out.contains("(없음)") && out.contains("폴더 /w/proj 있음"), "되살릴 것이 있으면: {out}");

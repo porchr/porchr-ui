@@ -234,7 +234,8 @@ pub fn of(st: &crate::state::UiState, folder: &str, now: u64) -> UiSnapshot {
                 let tree = panels.win(WinName::TREE).is_some_and(|w| w.tab_bound());
                 tab_snap(t, tree, focus_of(t, Some(st.focus)))
             } else {
-                tab_snap(t, panels.stashed_names(t.id).contains(&WinName::TREE), focus_of(t, t.focus))
+                // 되살린 뒤 아직 들어가지 않은 탭은 남길 때의 열림 그대로 (`reopen_tree`)
+                tab_snap(t, t.reopen_tree || panels.stashed_names(t.id).contains(&WinName::TREE), focus_of(t, t.focus))
             }
         })
         .collect();
@@ -372,6 +373,18 @@ mod tests {
         assert_eq!(tabs[0].tab.wins.len(), 1);
         assert_eq!(tabs[0].tab.wins[0].buf, s("a"));
         assert_eq!(tabs[0].tab.session, "a");
+    }
+
+    #[test]
+    fn duplicate_window_ids_keep_one_leaf() {
+        // 고친 파일: 나무에 같은 window 번호가 둘
+        let t = Tab::new("a");
+        let mut snap = snap_of(vec![tab_snap(&t, false, Focus::Input)], 0);
+        let id = t.cur;
+        snap.tabs[0].layout = Node::Row(vec![Part { size: 1, node: Node::Win(id) }, Part { size: 1, node: Node::Win(id) }]);
+        let (tabs, _) = rebuild(&snap, &Tab::new(""), &|_| true).unwrap();
+        let r = &tabs[0].tab;
+        assert_eq!((r.wins.len(), r.order().len()), (1, 1), "{:?}", r.root);
     }
 
     #[test]

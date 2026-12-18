@@ -217,9 +217,14 @@ impl Tab {
             }
         }
         let buf_of = |id: u32| wins.iter().find(|(w, _)| *w == id).and_then(|(_, b)| b.clone());
-        // 나무에 한 번만 (같은 번호가 둘이면 뒤의 것은 뺀다)
-        let mut seen_ids: Vec<u32> = vec![];
-        let keep = |id: u32| buf_of(id).is_some();
+        // 나무에 한 번만 (고친 파일에 같은 번호가 둘이면 뒤의 것은 뺀다)
+        let seen_ids = std::cell::RefCell::new(Vec::<u32>::new());
+        let keep = |id: u32| {
+            let mut seen = seen_ids.borrow_mut();
+            let first = !seen.contains(&id);
+            seen.push(id);
+            first && buf_of(id).is_some()
+        };
         let mut root = match prune(root, &keep) {
             Some(r) => r,
             None => {
@@ -241,10 +246,6 @@ impl Tab {
         let mut map: Vec<(u32, u32)> = vec![];
         let mut new_wins = vec![];
         for old in order {
-            if seen_ids.contains(&old) {
-                continue;
-            }
-            seen_ids.push(old);
             let id = Ids::take(&self.ids.win);
             map.push((old, id));
             new_wins.push(Window { id, buf: buf_of(old)?, hist: vec![], alt_wiped: false });

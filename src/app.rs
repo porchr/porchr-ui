@@ -1511,6 +1511,11 @@ impl App {
                 }
                 return Flow::Continue;
             }
+            // 되살리기는 남긴 것이 없는지·읽지 못했는지부터 알린다 (끊겼는지는 그 안에서)
+            Effect::RestoreSnapshot => {
+                self.restore_snapshot().await;
+                return Flow::Continue;
+            }
             _ if !self.state.connected => {
                 let hint = self.state.hint(crate::keymap::Action::Reconnect, &t!("app.hint_reconnect"));
                 self.state.warn(t!("app.disconnected", hint = hint));
@@ -1613,7 +1618,8 @@ impl App {
                     }
                 }
             }
-            Effect::RestoreSnapshot => self.restore_snapshot().await,
+            // 위에서 했다 (끊겨 있어도 먼저)
+            Effect::RestoreSnapshot => {}
             Effect::NewSession(cwd) => {
                 if let Err(e) = self.switch_to_new_session(cwd, None).await {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));

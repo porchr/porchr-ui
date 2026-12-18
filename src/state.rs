@@ -571,7 +571,8 @@ impl UiState {
             which_key: None,
             key_names: crate::keymap::builtin_key_names().into_iter().collect(),
             screen_key_names: HashMap::new(),
-            start_keys: crate::keymap::builtin_start_keys(),
+            // 플러그인이 없으면 화면 플러그인 동작(고르기 창·트리)이 없다: 엔진 동작 키만 (s n q)
+            start_keys: crate::keymap::builtin_start_keys().into_iter().filter(|(n, _, _)| !crate::keymap::screen_action(n)).collect(),
             restore_ready: false,
             report_edits: 0,
             prev_session: None,
@@ -649,6 +650,10 @@ impl UiState {
     pub fn set_input_from_editor(&mut self, text: String) {
         self.input_shown = true;
         self.visual_stop();
+        // 시작 화면에서 쓴 글: welcome으로 (입력창이 보이게, porchr#79)
+        if self.tab.start_cur() {
+            self.tab.start_to_welcome();
+        }
         if self.focus != WinName::INPUT {
             self.set_focus(WinName::INPUT);
         }
@@ -1364,6 +1369,8 @@ impl UiState {
         st.notifier = self.notifier.clone();
         st.key_names = std::mem::take(&mut self.key_names);
         st.screen_key_names = std::mem::take(&mut self.screen_key_names);
+        st.start_keys = std::mem::take(&mut self.start_keys);
+        st.restore_ready = self.restore_ready;
         st.input_shown = self.input_shown;
         if !st.input_shown {
             st.focus = WinName::TRANSCRIPT;
@@ -1425,7 +1432,9 @@ impl UiState {
         self.sync_lead();
         self.forget_views();
         // 포커스가 있던 window가 없어졌거나(닫힘, 세션을 보이게 됨, 시작 화면 자리에 캔버스를 열었다) 크게 보기로 숨었다: 탭의 지금 window로
-        let gone = (crate::splits::canvas_id(self.focus).is_some() || self.focus == WinName::TRANSCRIPT || self.focus == WinName::START) && self.usable(self.focus) != self.focus;
+        // 시작 화면이 지금 window인데 입력창에 포커스가 있다 (입력창이 없다): 시작 화면으로
+        let gone = (crate::splits::canvas_id(self.focus).is_some() || [WinName::TRANSCRIPT, WinName::START].contains(&self.focus) || (self.focus == WinName::INPUT && self.tab.start_cur()))
+            && self.usable(self.focus) != self.focus;
         if gone {
             let to = self.main_win();
             self.set_focus(to);
@@ -1830,7 +1839,8 @@ impl UiState {
     /// Tab 차례: 지금 있는 창을 창의 Tab 차례(`WinName::tab`)로. 화면 아래에서 위로 (입력창 → 답 창 → 대화 창), 그다음 곁 창.
     /// 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다 (에이전트 줄의 "Tab 답 창으로")
     pub(crate) fn focus_order(&self) -> Vec<WinName> {
-        let mut v: Vec<(u16, WinName)> = crate::wins::BUILTIN.iter().filter_map(|b| b.tab.map(|t| (t, b.name))).filter(|(_, w)| self.usable(*w) == *w).collect();
+        // 시작 화면은 대화 자리 window들(아래 `bodies`)에 든다
+        let mut v: Vec<(u16, WinName)> = crate::wins::BUILTIN.iter().filter(|b| b.name != WinName::START).filter_map(|b| b.tab.map(|t| (t, b.name))).filter(|(_, w)| self.usable(*w) == *w).collect();
         // 답 창은 요청이 있을 때 차례 2 (플러그인의 Lua 창이든 최소판이든)
         if self.usable(WinName::PERMISSION) == WinName::PERMISSION {
             v.push((crate::wins::PERMISSION_TAB, WinName::PERMISSION));
@@ -2068,6 +2078,7 @@ impl UiState {
         self.showcmd = None;
         self.key_names.clear();
         self.screen_key_names.clear();
+        self.start_keys = crate::keymap::builtin_start_keys().into_iter().filter(|(n, _, _)| !crate::keymap::screen_action(n)).collect();
         self.component_calls.clear();
         // 화면 묶음이 알린 슬래시 명령의 표: 새 호스트의 `start`가 다시 채운다 (호스트가 없으면 다 Claude에 간다)
         self.slash_commands.clear();
@@ -2645,7 +2656,9 @@ impl UiState {
             }
             Action::FocusInput => {
                 self.input_shown = true;
-                self.set_focus(WinName::INPUT);
+                // 시작 화면이 지금 window면 입력창이 없다: 그대로 시작 화면 (porchr#79)
+                let f = self.usable(WinName::INPUT);
+                self.set_focus(f);
             }
             // 대화 창은 읽기 전용 버퍼: 이동·고르기·복사만. 다른 창에서 vim 편집은 먹지 않는다
             a if a.is_edit() && self.focus == self.body_win => return self.body_edit(a, count),
@@ -2848,7 +2861,8 @@ impl UiState {
             Action::InputToggle => {
                 self.input_shown = !self.input_shown;
                 if self.input_shown {
-                    self.set_focus(WinName::INPUT);
+                    let f = self.usable(WinName::INPUT);
+                    self.set_focus(f);
                 } else if self.focus == WinName::INPUT {
                     self.set_focus(WinName::TRANSCRIPT);
                 }
@@ -2856,7 +2870,8 @@ impl UiState {
             // 글을 받는 모드로 바꾸는 일은 플러그인 호스트가 한다 (plugin.rs)
             Action::InputOpen => {
                 self.input_shown = true;
-                self.set_focus(WinName::INPUT);
+                let f = self.usable(WinName::INPUT);
+                self.set_focus(f);
             }
             Action::WindowLeft | Action::WindowDown | Action::WindowUp | Action::WindowRight => return self.window_move(a),
             // buffer 목록·window 나누기 (bufwin.rs, porchr#46)
@@ -3204,7 +3219,33 @@ mod tests {
         assert!(!s.input_visible(), "시작 화면에는 입력창이 없다");
         assert_eq!(s.usable(WinName::INPUT), WinName::START, "입력창으로 가려 해도 시작 화면");
         assert_eq!(s.usable(WinName::START), WinName::START);
-        assert_eq!(s.start_keys.iter().map(|(_, k, _)| k.as_str()).collect::<String>(), "fcsrn/eq", "내장 키맵의 시작 화면 키");
+        assert_eq!(s.start_keys.iter().map(|(_, k, _)| k.as_str()).collect::<String>(), "snq", "플러그인이 없으면 메뉴는 엔진 동작 키만 (고르기 창·트리는 화면 플러그인)");
+        // 입력창으로 가는 동작·Tab 차례: 시작 화면이 지금 window인 동안은 입력창이 없다 (숨은 입력창에 포커스가 가지 않는다)
+        s.handle(Action::FocusInput);
+        assert_eq!(s.focus, WinName::START);
+        s.handle(Action::InputOpen);
+        assert_eq!(s.focus, WinName::START);
+        s.set_focus(WinName::INPUT);
+        s.sync_body();
+        assert_eq!(s.focus, WinName::START, "숨은 입력창에 포커스가 남지 않는다");
+        assert_eq!(s.focus_order(), vec![WinName::START], "시작 화면은 Tab 차례에 한 번");
+        let w2 = s.tab.split(1, crate::layout::Dir::Row, crate::splits::Buf::Start).unwrap();
+        s.tab.note_cur(1);
+        assert_eq!(s.focus_order(), vec![WinName::START, WinName::TRANSCRIPT], "시작 화면이 지금 window면 입력창은 없다");
+        s.tab.note_cur(w2);
+        assert_eq!(s.focus_order(), vec![WinName::INPUT, WinName::START, WinName::TRANSCRIPT], "welcome window가 지금 window면 입력창도");
+        let mut s = UiState::new(String::new(), "/w".into(), None);
+        s.tab = crate::splits::Tab::start();
+        s.focus = WinName::START;
+        // 세션을 바꿔도(welcome으로 가도) 되살릴 것이 있다는 표시·시작 화면 키는 그대로
+        s.restore_ready = true;
+        let keys = s.start_keys.clone();
+        let mut s = s.for_welcome();
+        assert!(s.restore_ready && s.start_keys == keys);
+        // app.rs `leave_to_welcome`처럼 입력창으로 가려 하면 시작 화면
+        let f = s.usable(WinName::INPUT);
+        s.set_focus(f);
+        assert_eq!(s.focus, WinName::START);
         assert_eq!(s.handle_key(&key(KeyCode::Char('s'))), Some(Effect::RestoreSnapshot));
         assert_eq!(s.handle_key(&key(KeyCode::Char('q'))), Some(Effect::Quit));
         assert_eq!(s.handle_key(&key(KeyCode::Char('x'))), None);

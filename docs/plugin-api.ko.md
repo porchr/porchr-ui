@@ -418,7 +418,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 - 보던 세션이 지워지면(다른 UI·`porchr rm`이 지워도) 이 탭 목록에서 가장 최근에 보인 세션으로, 그다음 목록의 다른 세션 차례로 (`buffer_subs`가 넣은 sub), 없으면 welcome
 - 글 속 경로 (`open.file`·`open.file_split`): 커서 아래 경로(링크면 그 주소, `file://`도, 끝의 `:줄`·`:줄:칸`·`#조각`은 뗀다) → 커서가 있는(글자 커서가 없으면 고른) 도구 블록이 쓴 파일(Write·Edit의 `file_path`, 바꾼 내용의 경로) → nvim `gf`처럼 커서 뒤 같은 줄의 있는 파일. 상대 경로는 세션 폴더에서, canvas window면 그 파일의 폴더에서 (canvas는 상대 링크를 `글 (경로)`로 그려서 글 위에서도). 캔버스가 아니면(`.md`가 아니거나 캔버스 폴더 밖)·없는 파일·경로가 없으면 알리기만 (파일을 읽지 않는다)
 - 대화로 뛰는 동작(세션 찾기 결과·`tasks.jump`·`porchr.transcript.jump`)은 대화를 보이는 window가 없으면 지금 window에 대화를 보인다
-- window를 나누면(`window.split`·`window.vsplit`) 새 window(아래·오른쪽)도 같은 buffer를 보이고 포커스가 그리 간다: 대화 window면 그 세션, canvas window면 같은 canvas, welcome window와 시작 화면이면 welcome (시작 화면은 탭에 하나)
+- window를 나누면(`window.split`·`window.vsplit`) 새 window(아래·오른쪽)도 같은 buffer를 보이고 포커스가 그리 간다: 대화 window면 그 세션, canvas window면 같은 canvas, welcome window와 시작 화면이면 welcome (시작 화면은 하나뿐)
 - **크기는 nvim(`equalalways`)처럼:** window를 닫으면 그 window가 있던 묶음의 쪽(나란히 선 쪽)으로 크기를 고르게 한다: 닫은 뒤의 지금 window가 그 묶음에 바로 들었으면 그 묶음만, 묶음이 window 하나로 줄어 사라졌거나 다른 묶음의 window를 닫았으면 모든 window를 그 쪽으로. 나누면 나눈 window를 반으로 나누고, 같은 묶음의 다른 window(안에서 또 나뉘지 않은 것) 가운데 그 반보다 큰 것이 있으면 그 쪽으로 고르게 한다. 고르게 할 때와 `window.equal`은 window마다 같은 칸이라 안에서 또 나뉜 묶음은 그 window 수만큼 받는다. 칸은 nvim처럼 앞 window부터 반올림해 나눈다 (121칸을 셋이면 40·40·39)
 - **탭:** window 나눔과 그 배치·buffer 목록·지금 세션·포커스를 탭마다 따로 갖는다. 새 탭(`tab.new`)은 welcome이고 맨 끝에, 탭을 닫으면(`tab.close`) 오른쪽 탭으로 가고 마지막 탭이면 왼쪽으로 (vim과 같다). 탭의 마지막 window를 닫으면(`window.close`) 다른 탭이 있으면 그 탭을 닫고, 마지막 탭이면 위처럼 welcome. 마지막 탭의 `tab.close`도 welcome. 탭을 닫아도 세션은 지우지 않는다
 - 다른 세션을 보이는 탭으로 가면 porchr-ui가 그 세션에 붙는다 (`on_ui("session")`), 지금 세션이 없는 탭이면 welcome 상태. 포커스는 그 탭에 있던 창으로 (그 창이 없으면 그 탭의 지금 window). 코어와 끊겨 있으면 다른 세션의 탭으로 가지 않고 알린다
@@ -821,7 +821,7 @@ UI의 사본:
 | `tool_summary` | 접힌 도구 블록 머리 아래 줄 목록. 줄은 `"글"`이나 `{ 조각, …, cut = true? }`. 조각이 둘 이상이면 첫 조각은 장식이다 (찾기·복사에 걸리지 않는다). `cut`이면 감지 않고 한 줄로 자른다 | `status`, `tool_name`, `tool_kind`, `title`, `first`, `image = {mime, bytes, width, height}`, `subagent = {name, tools, texts}`, `diff` |
 | `turn_end` | 한 줄: 턴 끝 줄 (넘치면 감는다, 오류 글은 porchr-ui 그대로) | `stop_reason`, `is_error`, `errors`(수), `took_ms`, `at_ms`, `day`(오늘, `YYYY-MM-DD`) |
 | `welcome` | welcome window의 줄 목록 (`tool_summary`와 같은 모양, `cut`은 없다). porchr-ui가 줄 묶음을 가운데에 놓는다 (가로 가운데, 세로 위에서 1/3), 넘치는 줄은 감는다. 조각이 여럿인 줄의 빈칸만 있는 첫 조각은 들여쓰기로 지킨다 (감기는 줄 머리 빈칸을 버린다: 제목을 묶음 가운데에 놓을 때 등). 본문 버퍼가 아니다 (커서·찾기 없음) | `launch_cwd` (첫 글이 새 세션을 여는 폴더). 키 이름은 함수 안에서 `porchr.keymap.lookup`으로 |
-| `start` | 시작 화면의 모든 줄 (제목과 메뉴, `welcome`과 같은 모양), `welcome`처럼 가운데에 | `title` (`start_title` 고리의 줄, 없으면 `porchr`), `items` (메뉴 차례대로 `{ key, label, action, available }`: 시작 화면 window에 묶인 키, `available`은 되살릴 ui-snapshot이 없으면 Restore가 false), `launch_cwd`, `connected`, `restore` (되살릴 ui-snapshot이 있다), `default` (porchr-ui 기본 줄) |
+| `start` | 시작 화면의 모든 줄 (제목과 메뉴, `welcome`과 같은 모양), `welcome`처럼 가운데에 | `title` (`start_title` 고리의 줄, 없으면 `porchr`. 글과 이름표만: 조각의 인라인 `style`·`anim`·`link`는 넘기지 않으니 테마는 제목을 이름표로 칠한다), `items` (메뉴 차례대로 `{ key, label, action, available }`: 시작 화면 window에 묶인 키, `available`은 되살릴 ui-snapshot이 없으면 Restore가 false), `launch_cwd`, `connected`, `restore` (되살릴 ui-snapshot이 있다), `default` (porchr-ui 기본 줄) |
 | `start_title` | 시작 화면의 제목 줄 (기본 `porchr`): 테마 플러그인이 제목만 바꾸고 `start` 고리는 그것을 `ctx.title`로 받는다 | `default` |
 
 모든 ctx에 `default`(porchr-ui 기본 모양. 그대로 돌려주면 기본과 같은 줄)가 있다. 머리표·접힌 줄·턴 끝 줄 ctx에는 있으면 `hl`(이름표 이름)과 `icon`(아이콘 이름)도 있다.
