@@ -1,0 +1,23 @@
+_version: 2
+# snapshot.rs·app.rs: ui-snapshot (닫을 때의 탭·window·buffer를 띄운 폴더마다 남기고 시작 화면 Restore가 되살린다, porchr#79)
+snapshot.none:
+  en: "No saved screen to restore (nothing has been left by a porchr-ui closed in this folder)"
+  ko: "되살릴 화면이 없다 (이 폴더에서 닫은 porchr-ui가 남긴 것이 없다)"
+snapshot.read_failed:
+  en: "Couldn't read the saved screen: %{error}"
+  ko: "남긴 화면을 읽지 못했다: %{error}"
+snapshot.unknown_version:
+  en: "Couldn't read the saved screen: format version %{version} (this porchr-ui knows %{known}; a newer porchr-ui left it)"
+  ko: "남긴 화면을 읽지 못했다: 형식 판 %{version} (이 porchr-ui는 %{known}까지 안다: 더 새 porchr-ui가 남겼다)"
+snapshot.write_failed:
+  en: "Couldn't save the screen for Restore: %{error}"
+  ko: "Restore에 쓸 화면을 남기지 못했다: %{error}"
+snapshot.disconnected:
+  en: "Not connected to the core: can't restore now"
+  ko: "코어와 끊겨 있어 지금은 되살리지 못한다"
+snapshot.all_gone:
+  en: "Nothing to restore: the saved sessions and canvases are all gone"
+  ko: "되살릴 것이 없다: 남긴 세션·캔버스가 모두 없어졌다"
+snapshot.restored:
+  en: "Restored the saved screen (%{tabs} tabs)"
+  ko: "남긴 화면을 되살렸다 (탭 %{tabs}개)"

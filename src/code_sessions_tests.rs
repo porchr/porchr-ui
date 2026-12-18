@@ -639,3 +639,33 @@ fn modified_home_moves_the_list_and_hints_need_a_registered_action() {
     h.start(&mut st);
     assert_eq!(st.hint_named("session.pick", "가기"), "", "pickers가 없으면 porchr-nvim이 묶은 키도 안내하지 않는다");
 }
+
+/// 최근 세션 (시작 화면 r): 폴더로 묶지 않고 최근 활동 순 (답 대기·턴 중을 앞에 두지 않는다), 맨 위가 직전 세션, 줄마다 폴더, Enter·거르기는
+/// 세션 고르기와 같다
+#[test]
+fn recent_sessions_picker_orders_by_activity() {
+    let mut st = sessions();
+    let mut me = st.sessions.get("s1").cloned().unwrap();
+    me.updated_ts = Some(20);
+    st.sessions.update(me);
+    let mut t = T::new(false, None, st);
+    t.run("session.recent");
+    let scr = t.frame();
+    assert!(scr.contains("┌ 최근 세션 (3개) "), "{scr}");
+    let row = |needle: &str| scr.lines().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} 줄이 없다: {scr}"));
+    assert!(row("지금 세션 이름") < row("다른 일") && row("다른 일") < row("세션 cccccccc-3"), "최근 활동 순: {scr}");
+    assert!(scr.lines().nth(row("지금 세션 이름")).unwrap().contains("❯"), "맨 위가 직전 세션, 처음 커서: {scr}");
+    assert!(scr.lines().nth(row("다른 일")).unwrap().contains("/w"), "줄마다 폴더: {scr}");
+    for line in scr.lines() {
+        assert!(UnicodeWidthStr::width(line) <= 100, "넘친 줄: {line}");
+    }
+    t.press("<Down>");
+    assert_eq!(t.press("<CR>"), vec![Effect::SwitchSession("bbbbbbbb-2".into())]);
+    assert!(!t.frame().contains("최근 세션 ("), "고르면 닫힌다");
+    t.run("session.recent");
+    t.press("cccc");
+    let scr = t.frame();
+    assert!(scr.contains("세션 cccccccc-3") && !scr.contains("다른 일"), "글자로 거른다: {scr}");
+    t.press("<Esc>");
+    assert!(!t.frame().contains("최근 세션 ("), "Esc로 닫는다");
+}

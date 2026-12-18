@@ -1,0 +1,32 @@
+_version: 2
+# view.rs·state.rs·snapshot.rs: 시작 화면 (porchr-ui를 세션 없이 켰을 때, porchr#79)과 ui-snapshot 되살리기
+start.find_sessions:
+  en: "Find sessions"
+  ko: "세션 찾기"
+start.find_canvas:
+  en: "Find canvases"
+  ko: "캔버스 찾기"
+start.restore:
+  en: "Restore"
+  ko: "Restore"
+start.recent:
+  en: "Recent sessions"
+  ko: "최근 세션"
+start.new:
+  en: "New session"
+  ko: "새 세션"
+start.search:
+  en: "Search session text"
+  ko: "세션 글 찾기"
+start.tree:
+  en: "Session tree"
+  ko: "세션 트리"
+start.quit:
+  en: "Quit"
+  ko: "나가기"
+start.disconnected:
+  en: "Not connected to the core (reconnecting)"
+  ko: "코어와 끊겨 있다 (다시 붙는 중)"
+start.not_start:
+  en: "Not on the start screen"
+  ko: "시작 화면이 아니다"

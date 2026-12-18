@@ -15,6 +15,9 @@ keymap.win_tree:
 keymap.win_canvas:
   en: "Canvas"
   ko: "canvas"
+keymap.win_start:
+  en: "Start screen"
+  ko: "시작 화면"
 keymap.place_global:
   en: "Anywhere"
   ko: "어디서나"
@@ -150,6 +153,12 @@ keymap.ask_leave:
 keymap.session_pick:
   en: "Pick session"
   ko: "세션 고르기"
+keymap.session_recent:
+  en: "Recent sessions"
+  ko: "최근 세션"
+keymap.canvas_pick:
+  en: "Open canvas"
+  ko: "캔버스 열기"
 keymap.tree_toggle:
   en: "Session tree"
   ko: "세션 트리"
@@ -336,6 +345,12 @@ keymap.cancel:
 keymap.new_session:
   en: "New session"
   ko: "새 세션"
+keymap.start_new:
+  en: "New session (welcome: type the first message)"
+  ko: "새 세션 (welcome: 첫 글을 쓴다)"
+keymap.snapshot_restore:
+  en: "Restore the screen left at the last close (tabs, windows, buffers)"
+  ko: "지난번 닫을 때의 화면 되살리기 (탭·window·buffer)"
 keymap.new_sub_session:
   en: "Sub session (under the current main)"
   ko: "sub 세션 (지금 main 아래)"

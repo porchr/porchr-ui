@@ -40,6 +40,7 @@ fn tab_json(st: &UiState, t: &crate::splits::Tab, index: usize, current: bool) -
         Buf::Session(id) => json!({ "kind": "session", "id": id, "name": st.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(id)) }),
         Buf::Canvas(p) => json!({ "kind": "canvas", "path": p.to_string_lossy(), "name": crate::canvas::label(p) }),
         Buf::Welcome => json!({ "kind": "welcome" }),
+        Buf::Start => json!({ "kind": "start" }),
     };
     let index_of = |b: &Buf| t.list.iter().position(|x| x == b).map(|i| i + 1);
     let cur = if current { st.cur_win() } else { t.cur };

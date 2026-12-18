@@ -857,3 +857,18 @@ porchr.layout.set(function(s) local l = base(s) table.insert(l[2], 1, { win = "m
     let scr = t.frame();
     assert!(scr.lines().next().unwrap().contains("┐╭ 내 패널 "), "트리를 열면 그 오른쪽\n{scr}");
 }
+
+/// 되살린 탭 (ui-snapshot): porchr-ui가 부르는 tree.show는 트리를 열기만 한다 (포커스는 그대로), 이미 열렸으면 아무것도
+#[test]
+fn tree_show_opens_without_focus() {
+    let mut st = UiState::new("s1".into(), "/w".into(), None);
+    st.sessions.set_all(vec![crate::sessions::tests::info("s1", porchr_proto::SessionState::Idle, 1, 1)]);
+    let mut t = T::new(true, None, st);
+    assert!(!t.frame().contains("세션 1개"), "처음에는 닫혀 있다");
+    t.st.component_calls.push(("tree.show".into(), serde_json::Value::Null, true));
+    let scr = t.frame();
+    assert!(scr.contains("세션 1개"), "{scr}");
+    assert_eq!(t.st.focus, WinName::INPUT, "포커스는 그대로");
+    t.st.component_calls.push(("tree.show".into(), serde_json::Value::Null, true));
+    assert!(t.frame().contains("세션 1개"), "열렸으면 그대로");
+}
