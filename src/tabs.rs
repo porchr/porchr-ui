@@ -171,6 +171,8 @@ impl UiState {
     /// 붙는다
     fn enter_tab(&mut self, from: u32, want: Option<WinName>) -> Option<Effect> {
         self.panels.borrow_mut().switch_tab(from, self.tab.id);
+        // ui-snapshot에서 되살린 탭: 남길 때 열려 있던 세션 트리 (porchr#79)
+        self.take_reopen_tree();
         let remembered = self.tab.focus.take();
         let focus = want.or(remembered).unwrap_or(WinName::INPUT);
         if self.tab.session != self.session_id {

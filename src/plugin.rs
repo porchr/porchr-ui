@@ -1027,16 +1027,31 @@ impl PluginHost {
             hidden: bool,
         }
         let mut merged: Vec<Row> = vec![];
+        // 시작 화면 window에 묶인 키 (porchr#79, 시작 화면 메뉴): 동작마다 처음 것, 숨긴 키는 빼고
+        let mut start_keys: Vec<(String, String, String)> = vec![];
         // 한글 자모 키(한글 상태용으로 따로 묶은 것)는 보이지 않는다: 같은 동작의 영문 키가 보인다
         for m in r.maps.iter().filter(|m| !has_jamo(&m.keys)) {
+            if m.win == Some(WinName::START) && !m.hidden {
+                let name = match &m.binding {
+                    Binding::Action(n) => n.clone(),
+                    _ => String::new(),
+                };
+                if name.is_empty() || !start_keys.iter().any(|(n, _, _)| *n == name) {
+                    start_keys.push((name, display_keys(&m.keys), self.describe(&r, m)));
+                }
+            }
             let keys = display_keys(&m.keys);
-            if let Some(a) = m.binding.action() {
-                names.entry(a).or_insert_with(|| keys.clone());
-            } else if let Binding::Action(n) = &m.binding {
+            // 시작 화면 window의 한 글자 키는 안내 글의 키가 아니다 (그 창에서만 먹는다: 시작 화면 메뉴가 따로 보인다)
+            match (&m.binding, m.binding.action()) {
+                _ if m.win == Some(WinName::START) => {}
+                (_, Some(a)) => {
+                    names.entry(a).or_insert_with(|| keys.clone());
+                }
                 // 화면 플러그인 동작은 그것을 등록한 플러그인이 있을 때만 (없으면 그 키는 알리기만 한다: 안내 글이 권하지 않게)
-                if !crate::keymap::screen_action(n) || r.actions.iter().any(|a| a.name == *n) {
+                (Binding::Action(n), None) if !crate::keymap::screen_action(n) || r.actions.iter().any(|a| a.name == *n) => {
                     screen_names.entry(n.clone()).or_insert_with(|| keys.clone());
                 }
+                _ => {}
             }
             let desc = self.describe(&r, m);
             match merged.iter_mut().find(|row| row.win == m.win && row.menu == m.menu && row.keys == keys && row.desc == desc) {
@@ -1074,7 +1089,13 @@ impl PluginHost {
                 }
             }
             rows.extend(crate::keymap::BUILTIN.iter().map(|(place, key, a)| [t!("plugin.place_builtin", place = place.label()).into_owned(), key.to_string(), a.label().to_string()]));
+            for k in crate::keymap::builtin_start_keys() {
+                if !start_keys.iter().any(|(n, _, _)| *n == k.0) {
+                    start_keys.push(k);
+                }
+            }
         }
+        st.start_keys = start_keys;
         st.key_names = names;
         st.screen_key_names = screen_names;
         drop(r);
@@ -3792,7 +3813,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
             "lookup",
             lua.create_function(move |lua, name: String| {
                 let r = reg.borrow();
-                if let Some(m) = r.maps.iter().find(|m| matches!(&m.binding, Binding::Action(n) if *n == name)) {
+                // 시작 화면 window의 한 글자 키는 빼고 (그 창에서만 먹는다)
+                if let Some(m) = r.maps.iter().find(|m| m.win != Some(WinName::START) && matches!(&m.binding, Binding::Action(n) if *n == name)) {
                     return Ok(Some(display_keys(&m.keys)));
                 }
                 let builtin = lua.globals().get::<Table>("porchr")?.get::<Table>("opt")?.get::<Option<bool>>("builtin_keys")?.unwrap_or(true);
@@ -8351,6 +8373,65 @@ error('x')
         assert_eq!(got, vec!["nil", "nil", "nil", "welcome"]);
         let out = crate::view::screen(&mut w, 80, 20);
         assert!(out.contains("환영 글") && out.contains("폴더 /w/proj"), "{out}");
+    }
+
+    /// 시작 화면 (porchr#79): 메뉴는 시작 화면 window(`win = "start"`)에 묶인 키 (조작 플러그인이 끄면 내장 키 없이), 엔진 기본 줄과 꾸미기
+    /// 고리 `start`(ctx에 제목·항목)·`start_title`(제목만)
+    #[test]
+    fn start_screen_menu_follows_start_keys_and_hooks() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let start_state = || {
+            let mut w = UiState::new(String::new(), "/w".into(), None);
+            w.launch_cwd = Some("/w/proj".into());
+            w.tab = crate::splits::Tab::start();
+            w.focus = WinName::START;
+            w
+        };
+        // 조작 플러그인이 내장 키를 끄고 시작 화면 키를 묶었다: 그 키가 메뉴 (묶지 않은 동작은 빠진다)
+        let mut h = plugin_src(
+            r#"porchr.opt.builtin_keys = false
+            porchr.mode.define('n', {})
+            porchr.keymap.set("n", "F", "session.pick", { win = "start", desc = "찾기" })
+            porchr.keymap.set("n", "s", "snapshot.restore", { win = "start" })
+            porchr.keymap.set("n", "Q", "quit", { win = "start" })
+            porchr.keymap.set("n", "z", function() end, { win = "start", desc = "내 동작" })"#,
+        )
+        .unwrap();
+        let mut w = start_state();
+        h.start(&mut w);
+        h.fire_ui(&mut w, TEST_SCREEN);
+        assert_eq!(w.start_keys.iter().map(|(n, k, _)| format!("{n}={k}")).collect::<Vec<_>>(), vec!["session.pick=F", "snapshot.restore=s", "quit=Q", "=z"]);
+        let out = crate::view::screen(&mut w, 80, 24);
+        assert!(out.contains("porchr"), "{out}");
+        for want in ["세션 찾기    F", "Restore      s", "나가기       Q", "내 동작      z"] {
+            assert!(out.contains(want), "{want}: {out}");
+        }
+        assert!(!out.contains("새 세션"), "묶지 않은 동작은 빠진다: {out}");
+        assert!(!out.contains("┌"), "입력창이 없다: {out}");
+        // 키: 시작 화면 window에 묶은 것
+        assert_eq!(press(&mut h, &mut w, "Q"), vec![Effect::Quit]);
+        // 꾸미기 고리: start_title은 제목만, start는 모든 줄 (ctx.title·items)
+        let mut h = plugin_src(
+            r#"porchr.mode.define('n', {})
+            porchr.transcript.decorate("start_title", function(ctx) return { { { "야옹 " .. ctx.default[1][1][1], "Info" } } } end)
+            porchr.transcript.decorate("start", function(ctx)
+              local out = { ctx.title[1] }
+              for _, i in ipairs(ctx.items) do out[#out + 1] = i.key .. " → " .. i.label .. (i.available and "" or " (없음)") end
+              out[#out + 1] = "폴더 " .. ctx.launch_cwd .. (ctx.restore and " 있음" or " 없음")
+              return out
+            end)"#,
+        )
+        .unwrap();
+        let mut w = start_state();
+        h.start(&mut w);
+        h.fire_ui(&mut w, TEST_SCREEN);
+        let out = crate::view::screen(&mut w, 80, 24);
+        for want in ["야옹 porchr", "f → 세션 찾기", "s → Restore (없음)", "q → 나가기", "폴더 /w/proj 없음"] {
+            assert!(out.contains(want), "{want}: {out}");
+        }
+        w.restore_ready = true;
+        let out = crate::view::screen(&mut w, 80, 24);
+        assert!(out.contains("s → Restore") && !out.contains("(없음)") && out.contains("폴더 /w/proj 있음"), "되살릴 것이 있으면: {out}");
     }
 
     /// 다시 읽기 (main.rs `reload_plugins`): `porchr.reload()`는 다시 읽기 일, 새 호스트로 바꾸면 옛 Lua 창·모드·안내 키가 남지 않고

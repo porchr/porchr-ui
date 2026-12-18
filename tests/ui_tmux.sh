@@ -237,7 +237,7 @@ ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
   "${TM[@]}" new-session -d -s ui -x 100 -y 36 -c "$SANDBOX" \
     "trap : INT; env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' ${UI_ENV:-} '$UI' $*; echo '[ui 끝남]'; sleep 60"
-  # 세션 없이 켜면 welcome (porchr#46): 머리줄에 세션 id 대신 welcome
+  # 세션 없이 켜면 시작 화면 (porchr#79): 머리줄에 세션 id 대신 welcome
   for _ in $(seq 1 100); do [ -n "$(header_line)" ] && return 0; has "welcome" && return 0; sleep 0.1; done
   fail "UI가 떠야 한다 (머리줄)"
 }
@@ -283,6 +283,7 @@ keys Down; wait_for "❯ 2\. auto" || fail "↓로 옮긴다"
 keys Enter; sleep 0.3
 has "$FIRST" && fail "Enter로 정하면 닫힌다"
 grep -q '"auto"' "$TMP/state/setup.json" || fail "답은 state 폴더에"
+text "n"; wait_for "┌ 입력" || fail "시작 화면 n: welcome"
 text "hi"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
 tail -1 "$TMP/argv-setup.log" | grep -q -- '"--permission-mode", "auto"' || fail "켤 때 만든 세션(창에 답하기 전)도 첫 질문 때 답을 쓴다: $(tail -1 "$TMP/argv-setup.log")"
@@ -292,7 +293,8 @@ sleep 0.5; has "$FIRST" && fail "답했으면 다시 띄우지 않는다"
 keys C-q; wait_for "\[ui 끝남\]"
 pass "처음 실행 창: Esc 뒤엔 다시 묻고, 숫자·↑↓·Enter로 정하면 켤 때 만든 세션도 첫 질문에 --permission-mode auto, 다음엔 안 뜬다"
 ui --cwd "'$SANDBOX'"
-wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+wait_for "Restore" || fail "시작 화면"
+text "n"; wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 keys Space; text "ap"
 wait_for "$FIRST" || fail "Space ap로 처음 실행 창을 다시 연다"
 has "2\. auto.*지금" || fail "다시 열면 지금 답을 보인다"
@@ -308,7 +310,8 @@ printf "$KO" > "$PORCHR_CONFIG"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" setup --permission-mode auto > /dev/null
 ui --cwd "'$SANDBOX'"
-wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+wait_for "Restore" || fail "시작 화면"
+text "n"; wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 keys Space; text "ap"; wait_for "2\. auto.*지금" || fail "porchr setup으로 바꾼 답이 창에도 보인다"
 keys 1; keys Enter; sleep 0.3
 grep -q '"manual"' "$TMP/state/setup.json" || fail "manual로 되돌린다"
@@ -3316,7 +3319,7 @@ has "Esc 다음에 다시" || fail "권한 모드 답이 없으면 Esc 안내는
 keys Escape; sleep 0.3
 has "$FIRST" && fail "Esc로 권한 모드 창도 닫는다"
 [ -e "$PORCHR_STATE_DIR/setup.json" ] && fail "Esc 둘은 아무것도 기억하지 않는다"
-wait_for "입력 · NORMAL" || fail "고르지 않으면 porchr-nvim 그대로"
+text "n"; wait_for "입력 · NORMAL" || fail "고르지 않으면 porchr-nvim 그대로 (시작 화면 n: welcome)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 ui --cwd "'$SANDBOX'"
 wait_for "$KFIRST" || fail "Esc로 닫았으면 다음에 켤 때 다시 묻는다"
@@ -3325,16 +3328,17 @@ keys Enter; wait_for "$FIRST" || fail "조작을 정하면 권한 모드를 묻�
 # 이어 여는 권한 모드 쪽은 보인 뒤 0.3초 답을 받지 않는다 (다시 읽는 동안 친 키가 보지 못한 쪽을 정하지 않게)
 sleep 0.4
 grep -q '"porchr-code.keymap"' "$PORCHR_STATE_DIR/setup.json" || fail "조작 답은 state 폴더에"
-wait_for "┌ 입력 ─" || fail "고른 조작 플러그인(normal)으로 다시 읽었다: 입력창에 모드가 없다"
 keys 2; keys Enter; sleep 0.3
 has "$FIRST" && fail "권한 모드를 정하면 닫힌다"
+text "n"; wait_for "┌ 입력 ─" || fail "고른 조작 플러그인(normal)으로 다시 읽었다: 입력창에 모드가 없다 (시작 화면 n: welcome)"
 grep -q '"auto"' "$PORCHR_STATE_DIR/setup.json" || fail "권한 모드 답도 state 폴더에"
 grep -q 'keymap' "$PORCHR_CONFIG" && fail "설정 파일은 고치지 않는다"
 text "다시 읽은 뒤 질문"; keys Enter
 wait_for "$TE" || fail "다시 읽은 뒤 바로 입력해 보낸다"
 keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "normal: Ctrl+C 두 번으로 나간다"
 ui --cwd "'$SANDBOX'"
-wait_for "┌ 입력 ─" || fail "다음에 켤 때 고른 조작 플러그인으로 뜬다"
+wait_for "Restore" || fail "시작 화면 (normal)"
+text "n"; wait_for "┌ 입력 ─" || fail "다음에 켤 때 고른 조작 플러그인으로 뜬다"
 sleep 0.3; has "$KFIRST" && fail "답했으면 다시 묻지 않는다"
 keys C-x; text "k"; wait_for "$KFIRST" || fail "Ctrl+X k 조작 다시 고르기"
 has "1\. porchr-code.keymap.*지금" || fail "다시 열면 지금 답을 보인다"
@@ -3349,7 +3353,8 @@ keys Escape; sleep 0.2
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
 ui --cwd "'$SANDBOX'"
-wait_for "┌ 입력 ─" || fail "[ui] plugins에 적은 조작 플러그인이 답(porchr-nvim)보다 먼저"
+wait_for "Restore" || fail "시작 화면 ([ui] plugins)"
+text "n"; wait_for "┌ 입력 ─" || fail "[ui] plugins에 적은 조작 플러그인이 답(porchr-nvim)보다 먼저"
 keys C-x; text "k"; wait_for "설정 파일 \[ui\] plugins가 이긴다" || fail "적힌 것이 이기면 조작 고르기 창에 알린다"
 keys Escape; sleep 0.2
 keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "Ctrl+X Ctrl+C로 나간다"
@@ -3366,7 +3371,7 @@ keys Enter; wait_for "$FIRST" || fail "최소판에서도 정하면 권한 모�
 sleep 0.4
 keys 1; keys Enter; sleep 0.3
 has "$FIRST" && fail "최소판 권한 모드도 정하면 닫힌다"
-wait_for "┌ 입력 ─" || fail "최소판에서 고른 조작 플러그인으로 다시 읽었다"
+text "n"; wait_for "┌ 입력 ─" || fail "최소판에서 고른 조작 플러그인으로 다시 읽었다 (시작 화면 n: welcome)"
 grep -q '"porchr-code.keymap"' "$PORCHR_STATE_DIR/setup.json" || fail "최소판의 조작 답도 state 폴더에"
 keys C-c; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
@@ -5027,14 +5032,16 @@ printf '# 캔버스 밖 문서\n' > "$WL/docs/data.md"
 nsess() { "$BIN" ls | grep -cE '^[0-9a-f]{8}-' || true; }
 win_has() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
 ui --cwd "'$WL'" --plugin "'$NVIM'"
+wait_for "Restore" || fail "세션 없이 켜면 시작 화면"
+text "n"
 wait_for "입력 · NORMAL" || fail "porchr-nvim (welcome)"
-wait_for "세션을 연다" || fail "세션 없이 켜면 welcome 글"
+wait_for "세션을 연다" || fail "시작 화면 n은 welcome 글"
 has "세션 고르기 *Space Space" || fail "welcome 글에 조작 플러그인의 키 (세션 고르기)"
 has "canvas 열기 *Space ff" || fail "welcome 글에 canvas 열기 키"
 has "나가기 *Space qq" || fail "welcome 글에 나가기 키"
 has "welcome" || fail "머리줄에 welcome"
 [ "$(nsess)" = 0 ] || fail "세션 없이 켜면 새 세션을 만들지 않는다: $("$BIN" ls)"
-pass "welcome: 세션 없이 켜면 새 세션을 만들지 않고 화면 묶음의 사용 안내 (조작 플러그인의 키)"
+pass "welcome: 세션 없이 켜고 시작 화면 n이면 새 세션을 만들지 않고 화면 묶음의 사용 안내 (조작 플러그인의 키)"
 keys i; text ".porchr/canvas/guide.md 와 docs/data.md 를 본다"; keys Enter
 wait_for "$TE" || fail "첫 글을 보내면 새 세션에서 턴"
 has "❯ .porchr/canvas/guide.md 와 docs/data.md 를 본다" || fail "그 window가 새 세션의 대화"
@@ -5081,7 +5088,8 @@ pass "목록의 마지막 세션 빼기·마지막 window 닫기는 welcome (세
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (welcome)"
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
 ui --cwd "'$WL'"
-wait_for "세션을 연다" || fail "normal 조작도 welcome"
+wait_for "Restore" || fail "normal 조작도 시작 화면"
+text "n"; wait_for "세션을 연다" || fail "normal 조작도 welcome"
 has "canvas 열기 *Ctrl+x e" || fail "normal 조작의 welcome 글은 그 조작의 키"
 [ "$(nsess)" = 1 ] || fail "normal 조작도 켤 때 새 세션을 만들지 않는다"
 pass "welcome: normal 조작의 키"
@@ -5103,7 +5111,8 @@ wait_tabs() { for _ in $(seq 1 50); do tabs_are "$1" && return 0; sleep 0.1; don
 in_win() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
 gone_for() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
 ui --cwd "'$TB'" --plugin "'$NVIM'"
-wait_for "입력 · NORMAL" || fail "porchr-nvim (탭)"
+wait_for "Restore" || fail "시작 화면 (탭)"
+text "n"; wait_for "입력 · NORMAL" || fail "porchr-nvim (탭)"
 wait_for "세션을 연다" || fail "welcome (탭)"
 has "새 탭 *Space Tab Tab" || fail "welcome 글에 새 탭 키"
 keys i; text "첫 탭의 글 .porchr/canvas/tabdoc.md"; keys Enter
@@ -5445,7 +5454,7 @@ quit_conf() { printf 'lang = "ko"\n[core]\non_ui_quit = "%s"\n' "$1" > "$PORCHR_
 core_up() { [ -S "$PORCHR_SOCKET" ]; }
 # 코어가 꺼질 때까지 (0.1초 × $1)
 core_gone() { for _ in $(seq 1 "${1:-100}"); do core_up || return 0; sleep 0.1; done; return 1; }
-# 같은 tmux 세션의 창 1에 둘째 porchr-ui (welcome, 폴더 $1)
+# 같은 tmux 세션의 창 1에 둘째 porchr-ui (세션 없이: 시작 화면, 폴더 $1)
 screen1() { "${TM[@]}" capture-pane -t ui:1 -p 2>/dev/null; }
 ui1() {
   "${TM[@]}" new-window -d -t ui:1 \
@@ -5462,6 +5471,7 @@ quit_conf stop
 # 코어가 없다: porchr-ui가 띄운다 (porchr-ui가 띄운 코어)
 ui --no-keymap --cwd "'$SANDBOX/quitstop'"
 core_up || fail "porchr-ui가 코어를 띄운다"
+text "n"; wait_for "┌ 입력" || fail "시작 화면 n: welcome"
 text "길게 일해"; keys Enter
 wait_for "$SPIN" || fail "닫을 때 코어: 턴이 돈다"
 keys C-q
@@ -5495,6 +5505,7 @@ core_gone 30 || fail "stop: 턴이 없어도 코어를 끈다"
 pass "stop: 도는 턴이 없으면 묻지 않고 코어도 끈다"
 quit_conf drain
 ui --no-keymap --cwd "'$SANDBOX/quitwait'"
+text "n"; wait_for "┌ 입력" || fail "시작 화면 n: welcome"
 text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
 wait_for "❯ 1. 허용" || fail "drain: 답을 기다리는 턴"
 keys C-q; wait_for "\[ui 끝남\]" || fail "drain: 바로 닫는다 (묻지 않는다)"
@@ -5503,6 +5514,7 @@ has "코어가 아직 돈다" && fail "drain: 기다릴 일이 없으면 코어�
 core_gone 100 || fail "drain: 답을 기다리는 턴은 기다리지 않고 코어가 꺼진다"
 pass "drain: 답을 기다리는 턴은 기다리지 않고 코어가 꺼진다 (그 턴이 멈춘다고 알린다)"
 ui --no-keymap --cwd "'$SANDBOX/quitdrain'"
+text "n"; wait_for "┌ 입력" || fail "시작 화면 n: welcome"
 text "조금 일해"; keys Enter
 wait_for "$SPIN" || fail "drain: 턴이 돈다"
 keys C-q; wait_for "\[ui 끝남\]" || fail "drain: 도는 턴이 있어도 묻지 않고 닫는다"
@@ -5647,7 +5659,7 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (flash)"
 #     트리 열림·지금 탭과 window)을 상태 폴더에 남기고, 다음에 켠 시작 화면의 s가 묻지 않고 되살린다 (지운 세션은 건너뛴다). e는 세션 트리, 트리에서
 #     연 세션이 시작 화면 자리에 (입력창이 뜬다), r은 최근 활동 순 고르기 창, f는 세션 고르기 창, /는 세션 찾기 창, c는 캔버스 고르기 창, q는 나가기.
 #     normal 조작도 같은 키 ---
-export PORCHR_SOCKET="$TMP/core-start.sock" PORCHR_STATE_DIR="$TMP/state-start"; answered
+export PORCHR_SOCKET="$TMP/core-startscr.sock" PORCHR_STATE_DIR="$TMP/state-startscr"; answered
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 SD="$TMP/start-dir"; mkdir -p "$SD/.porchr/canvas"

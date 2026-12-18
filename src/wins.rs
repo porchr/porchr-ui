@@ -19,6 +19,9 @@ pub struct WinName(&'static str);
 impl WinName {
     pub const INPUT: WinName = WinName("input");
     pub const TRANSCRIPT: WinName = WinName("transcript");
+    /// 시작 화면 (porchr-ui를 세션 없이 켰을 때 첫 탭의 window, porchr#79): 엔진 창이다. 입력창이 없어서 키는 이 창의 창 전용 키맵
+    /// (`win = "start"`, 한 글자 키)
+    pub const START: WinName = WinName("start");
     /// 답 창 (권한 요청·질문·계획 승인·흐름 문·잡아 둔 글). 화면 플러그인의 Lua 창이다 (porchr-code의 ask 플러그인):
     /// 그 이름의 Lua 창이 없거나 맨 앞 요청을 맡아 보이지 않으면 엔진의 최소판 답 고르기가 이 이름으로 뜬다 (머리줄 자리와 같은 길).
     /// 요청이 있는 동안만 포커스를 받는 자리 이름이고 Tab 차례는 늘 2 (입력창 다음)
@@ -86,6 +89,7 @@ impl WinName {
             WinName::TRANSCRIPT => t!("keymap.win_transcript"),
             WinName::PERMISSION => t!("keymap.win_permission"),
             WinName::TREE => t!("keymap.win_tree"),
+            WinName::START => t!("keymap.win_start"),
             w if w.0 == "canvas" || crate::splits::is_canvas_name(w.0) => t!("keymap.win_canvas"),
             w if crate::splits::is_session_name(w.0) => t!("keymap.win_transcript"),
             w => Cow::Borrowed(w.0),
@@ -120,7 +124,7 @@ pub struct Builtin {
     pub tab: Option<u16>,
 }
 
-pub const BUILTIN: &[Builtin] = &[Builtin { name: WinName::INPUT, tab: Some(1) }, Builtin { name: WinName::TRANSCRIPT, tab: Some(3) }];
+pub const BUILTIN: &[Builtin] = &[Builtin { name: WinName::INPUT, tab: Some(1) }, Builtin { name: WinName::TRANSCRIPT, tab: Some(3) }, Builtin { name: WinName::START, tab: Some(3) }];
 
 /// 답 창(`permission`)의 Tab 차례: 입력창 다음 (에이전트 줄의 "Tab 답 창으로")
 pub const PERMISSION_TAB: u16 = 2;

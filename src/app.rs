@@ -149,6 +149,14 @@ pub struct App {
     subscribed: std::collections::HashSet<String>,
     /// 목록을 다시 읽을 일을 냈다 (`changes.missed`, [`Effect::ReloadLists`]): 한 번에 몰려 온 알림이 여러 번 읽게 하지 않는다
     lists_stale: bool,
+    /// 켤 때 읽은 ui-snapshot (porchr#79, snapshot.rs): 시작 화면의 Restore가 되살린다 (그 뒤 이 porchr-ui가 남긴 것이 아니다).
+    /// 읽지 못했으면 그 까닭 (Restore를 누르면 알린다)
+    snapshot: Option<crate::snapshot::UiSnapshot>,
+    snapshot_note: Option<String>,
+    /// 마지막으로 남긴 ui-snapshot (남긴 때는 0으로: 바뀌었을 때만 다시 쓴다)과 남기려고 본 때, 남기지 못했다고 기록했나 (한 번만)
+    snapshot_last: Option<crate::snapshot::UiSnapshot>,
+    snapshot_at: std::time::Instant,
+    snapshot_failed: bool,
 }
 
 /// 붙여넣기 이벤트 메시지를 다룬 결과 (main 고리가 쓴다)
@@ -181,6 +189,18 @@ impl App {
             None => UiState::new(String::new(), launch_cwd.unwrap_or(".").to_string(), None),
         };
         state.launch_cwd = launch_cwd.map(String::from);
+        // 세션 없이 켜면 시작 화면 (porchr#79): 입력창이 없고 포커스는 그 window
+        if info.is_none() {
+            state.tab = crate::splits::Tab::start();
+            state.focus = WinName::START;
+        }
+        // 띄운 폴더의 ui-snapshot (시작 화면 Restore)
+        let (snapshot, snapshot_note) = match launch_cwd.map(|c| crate::snapshot::load(&paths.state, c)) {
+            Some(crate::snapshot::Loaded::Found(s)) => (Some(s), None),
+            Some(crate::snapshot::Loaded::Unreadable(m)) => (None, Some(m)),
+            _ => (None, None),
+        };
+        state.restore_ready = snapshot.as_ref().is_some_and(|s| s.has_content());
         state.sessions_dir = Some(paths.sessions_dir());
         state.sessions.set_all(all);
         state.clip_read = Some(crate::clipboard::read);
@@ -224,7 +244,102 @@ impl App {
             paste_events: crate::pasteevent::PasteEvents::new(None),
             subscribed: info.map(|i| i.session_id.clone()).into_iter().collect(),
             lists_stale: false,
+            snapshot,
+            snapshot_note,
+            snapshot_last: None,
+            snapshot_at: std::time::Instant::now(),
+            snapshot_failed: false,
         }
+    }
+
+    /// 지금 화면을 띄운 폴더의 ui-snapshot으로 남긴다 (porchr#79): 닫을 때(`closing`)는 늘, 그 밖에는 지난번 남긴 것과 다를 때만. 되살릴
+    /// 것(세션·캔버스)이 없으면 남기지 않는다 (지난 것을 지킨다). 띄운 폴더를 모르면 남기지 않는다
+    pub fn save_snapshot(&mut self, closing: bool) {
+        self.snapshot_at = std::time::Instant::now();
+        let Some(folder) = self.state.launch_cwd.clone() else { return };
+        let mut snap = crate::snapshot::of(&self.state, &folder, 0);
+        if !snap.has_content() || (!closing && self.snapshot_last.as_ref() == Some(&snap)) {
+            return;
+        }
+        self.snapshot_last = Some(snap.clone());
+        snap.saved_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if let Err(e) = crate::snapshot::write(&self.paths.state, &snap, &crate::snapshot::to_text(&snap)) {
+            if !std::mem::replace(&mut self.snapshot_failed, true) {
+                self.state.log(t!("snapshot.write_failed", error = e.to_string()));
+            }
+        }
+    }
+
+    /// 켤 때 읽은 ui-snapshot을 되살린다 (porchr#79 시작 화면 Restore, `snapshot.restore`): 탭들을 바꾸고 지금 탭의 세션에 붙는다. 지운 세션·
+    /// 캔버스로 열 수 없게 된 파일은 건너뛴다. 묻지 않는다. 없거나 읽지 못했으면 알리기만
+    async fn restore_snapshot(&mut self) {
+        let Some(snap) = self.snapshot.clone().filter(|s| s.has_content()) else {
+            let msg = self.snapshot_note.clone().unwrap_or_else(|| t!("snapshot.none").into_owned());
+            self.state.notify(msg);
+            return;
+        };
+        if !self.state.connected {
+            self.state.warn(t!("snapshot.disconnected"));
+            return;
+        }
+        let st = &self.state;
+        let alive = |b: &crate::splits::Buf| match b {
+            crate::splits::Buf::Session(id) => st.sessions.get(id).is_some_and(|i| !i.deleting),
+            crate::splits::Buf::Canvas(p) => st.canvas_target(p).is_ok(),
+            _ => true,
+        };
+        let Some((tabs, at)) = crate::snapshot::rebuild(&snap, &self.state.tab, &alive) else {
+            self.state.notify(t!("snapshot.all_gone"));
+            return;
+        };
+        let count = tabs.len();
+        let mut list = vec![];
+        let mut cur_focus = crate::snapshot::Focus::Input;
+        for (i, r) in tabs.into_iter().enumerate() {
+            let mut t = r.tab;
+            t.reopen_tree = r.tree;
+            let window = t.name_of(t.cur);
+            if i == at {
+                cur_focus = r.focus;
+            } else {
+                t.focus = match r.focus {
+                    crate::snapshot::Focus::Input => Some(WinName::INPUT),
+                    _ => window,
+                };
+            }
+            list.push(t);
+        }
+        let Some((ring, cur)) = crate::splits::TabRing::from_tabs(list, at) else { return };
+        // 앞 탭들(시작 화면 탭)의 붙은 Lua 창·canvas 본문 버퍼를 버린다
+        let old = std::mem::replace(&mut self.state.tab, cur);
+        let old_ring = std::mem::replace(&mut self.state.tabs, ring);
+        {
+            let mut panels = self.state.panels.borrow_mut();
+            panels.switch_tab(old.id, self.state.tab.id);
+            panels.drop_tab(old.id);
+            for t in old_ring.others() {
+                panels.drop_tab(t.id);
+            }
+        }
+        for t in std::iter::once(&old).chain(old_ring.others()) {
+            for id in t.canvas_wins() {
+                self.state.canvas.forget_win(id);
+            }
+        }
+        self.state.restore_ready = false;
+        self.snapshot = None;
+        let focus = match cur_focus {
+            crate::snapshot::Focus::Input => WinName::INPUT,
+            _ => self.state.tab.name_of(self.state.tab.cur).unwrap_or(WinName::INPUT),
+        };
+        self.state.log(t!("snapshot.restored", tabs = count));
+        let session = self.state.tab.session.clone();
+        let r = self.attach_as(&session, Attach::Keep(Some(focus))).await;
+        if let Err(e) = r {
+            self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
+            self.enter_without(&session, Some(focus)).await;
+        }
+        self.state.take_reopen_tree();
     }
 
     pub fn paths(&self) -> &Paths {
@@ -340,6 +455,10 @@ impl App {
     /// 0.5초마다 (main.rs): 알림 창 지우기 등. 머리줄의 git 브랜치는 화면 플러그인이 읽는다 (porchr-code statusline)
     pub fn tick(&mut self) {
         self.state.tick();
+        // 갑자기 끝날 때를 대비해 바뀐 화면을 남긴다 (porchr#79)
+        if self.snapshot_at.elapsed() >= crate::snapshot::EVERY {
+            self.save_snapshot(false);
+        }
     }
 
     /// 구독 사용량을 읽는다 (붙을 때, 다시 붙을 때, 사용량 창을 열 때). 그 뒤로는 `usage.changed`로 고친다.
@@ -1494,6 +1613,7 @@ impl App {
                     }
                 }
             }
+            Effect::RestoreSnapshot => self.restore_snapshot().await,
             Effect::NewSession(cwd) => {
                 if let Err(e) = self.switch_to_new_session(cwd, None).await {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));

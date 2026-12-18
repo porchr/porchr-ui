@@ -934,6 +934,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         v.width = (body_inner.width.saturating_sub(2) as usize).max(4);
         v.height = 0;
     }
+    // 시작 화면 window (porchr#79): 제목과 메뉴. 본문 버퍼가 아니다 (커서·찾기 없음)
+    if let Some(r) = placed.iter().find(|p| !p.floating && p.name == W::START && p.rect.area() > 0).map(|p| p.rect) {
+        draw_start(f, r, s);
+    }
     // lead가 아닌 session window (porchr#51): 같은 세션을 그 window의 보기로
     let others: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && crate::splits::session_id(p.name).is_some() && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
     for (n, r) in &others {
@@ -2734,11 +2738,112 @@ fn draw_welcome(f: &mut Frame, area: Rect, s: &mut UiState) {
         Out::Lines(lines) => lines.into_iter().map(|(l, _)| l).collect(),
         _ => default.iter().map(|l| l.iter().map(|(t, h)| crate::panel::Chunk { text: t.clone(), hl: h.map(String::from), ..Default::default() }).collect()).collect(),
     };
+    draw_centered(f, area, &chunks);
+}
+
+/// 시작 화면 메뉴 (porchr#79): (동작 이름, 이름표) 이 차례로. 키는 시작 화면 window에 묶인 것 (`UiState::start_keys`: 조작 플러그인과 내장 키맵),
+/// 묶이지 않은 동작은 빠지고 이 밖의 동작에 묶은 키는 끝에 (이름표는 키 설명)
+const START_MENU: [&str; 8] = ["session.pick", "canvas.pick", "snapshot.restore", "session.recent", "start.new", "search.sessions", "tree.toggle", "quit"];
+
+/// 시작 화면 메뉴의 이름표 (짧게: Restore 등)
+fn start_label(action: &str) -> std::borrow::Cow<'static, str> {
+    match action {
+        "session.pick" => t!("start.find_sessions"),
+        "canvas.pick" => t!("start.find_canvas"),
+        "snapshot.restore" => t!("start.restore"),
+        "session.recent" => t!("start.recent"),
+        "start.new" => t!("start.new"),
+        "search.sessions" => t!("start.search"),
+        "tree.toggle" => t!("start.tree"),
+        "quit" => t!("start.quit"),
+        a => std::borrow::Cow::Owned(a.to_string()),
+    }
+}
+
+/// 시작 화면 메뉴 항목 하나
+pub(crate) struct StartItem {
+    pub key: String,
+    pub label: String,
+    pub action: String,
+    /// 지금 할 수 있나 (되살릴 ui-snapshot이 없으면 Restore는 흐리게)
+    pub available: bool,
+}
+
+/// 시작 화면 메뉴 항목 (화면 플러그인 고리 `start`의 ctx.items, 엔진 기본 줄)
+pub(crate) fn start_items(s: &UiState) -> Vec<StartItem> {
+    let mut out: Vec<StartItem> = vec![];
+    let available = |a: &str| a != "snapshot.restore" || s.restore_ready;
+    for action in START_MENU {
+        if let Some((_, key, _)) = s.start_keys.iter().find(|(n, _, _)| n == action) {
+            out.push(StartItem { key: key.clone(), label: start_label(action).into_owned(), action: action.to_string(), available: available(action) });
+        }
+    }
+    for (n, key, desc) in &s.start_keys {
+        if !START_MENU.contains(&n.as_str()) {
+            out.push(StartItem { key: key.clone(), label: desc.clone(), action: n.clone(), available: true });
+        }
+    }
+    out
+}
+
+/// 시작 화면 제목 줄: 꾸미기 고리 `start_title`(테마 플러그인)이 돌려준 줄, 없으면 `porchr` 한 줄
+fn start_title(s: &UiState) -> Vec<Vec<crate::panel::Chunk>> {
+    let default = vec![vec![("porchr".to_string(), Some("Info"))]];
+    let ctx = || serde_json::json!({ "default": default.iter().map(|l| crate::decor::chunks_json(&l.iter().map(|(t, h)| (t.as_str(), *h)).collect::<Vec<_>>())).collect::<Vec<_>>() });
+    match Cx::of(s).decorate(Kind::StartTitle, ctx) {
+        Out::Lines(lines) => lines.into_iter().map(|(l, _)| l).collect(),
+        _ => default.iter().map(|l| l.iter().map(|(t, h)| crate::panel::Chunk { text: t.clone(), hl: h.map(String::from), ..Default::default() }).collect()).collect(),
+    }
+}
+
+/// 시작 화면의 엔진 기본 줄: 제목, 빈 줄, 메뉴 (이름표 왼쪽, 키 오른쪽 열), 코어와 끊겼으면 알림 줄
+fn start_default(title: &[Vec<crate::panel::Chunk>], items: &[StartItem], connected: bool) -> Vec<Vec<crate::panel::Chunk>> {
+    let chunk = |t: String, h: Option<&str>| crate::panel::Chunk { text: t, hl: h.map(String::from), ..Default::default() };
+    let mut v: Vec<Vec<crate::panel::Chunk>> = title.to_vec();
+    v.push(vec![]);
+    let w = items.iter().map(|i| str_width(&i.label)).max().unwrap_or(0);
+    for i in items {
+        let pad = " ".repeat(w.saturating_sub(str_width(&i.label)) + 4);
+        let hl = if i.available { None } else { Some("Dim") };
+        v.push(vec![chunk(format!("{}{pad}", i.label), hl), chunk(i.key.clone(), Some(if i.available { "Info" } else { "Dim" }))]);
+    }
+    if !connected {
+        v.push(vec![]);
+        v.push(vec![chunk(t!("start.disconnected").into_owned(), Some("Warn"))]);
+    }
+    v
+}
+
+/// 시작 화면 window (porchr#79): 꾸미기 고리 `start`가 돌려준 줄 (화면 플러그인: ctx에 제목 줄·메뉴 항목), 없으면 엔진 기본. 줄 묶음을 welcome처럼
+/// 가운데에 (넘치는 줄은 감는다)
+fn draw_start(f: &mut Frame, area: Rect, s: &mut UiState) {
+    let title = start_title(s);
+    let items = start_items(s);
+    let default = start_default(&title, &items, s.connected);
+    let chunks_of = |l: &[crate::panel::Chunk]| crate::decor::chunks_json(&l.iter().map(|c| (c.text.as_str(), c.hl.as_deref())).collect::<Vec<_>>());
+    let ctx = || {
+        serde_json::json!({
+            "title": title.iter().map(|l| chunks_of(l)).collect::<Vec<_>>(),
+            "items": items.iter().map(|i| serde_json::json!({ "key": i.key, "label": i.label, "action": i.action, "available": i.available })).collect::<Vec<_>>(),
+            "launch_cwd": s.launch_cwd.as_deref().unwrap_or(&s.cwd),
+            "connected": s.connected,
+            "restore": s.restore_ready,
+            "default": default.iter().map(|l| chunks_of(l)).collect::<Vec<_>>(),
+        })
+    };
+    let chunks: Vec<Vec<crate::panel::Chunk>> = match Cx::of(s).decorate(Kind::Start, ctx) {
+        Out::Lines(lines) => lines.into_iter().map(|(l, _)| l).collect(),
+        _ => default,
+    };
+    draw_centered(f, area, &chunks);
+}
+
+/// 줄 묶음을 가운데에 (welcome·시작 화면): 가로는 가운데, 세로는 위에서 1/3쯤 (nvim 시작 화면처럼). 넘치는 줄은 감는다
+fn draw_centered(f: &mut Frame, area: Rect, chunks: &[Vec<crate::panel::Chunk>]) {
     let width = (area.width as usize).max(1);
     let lines: Vec<Line> = chunks.iter().flat_map(|l| if l.iter().all(|c| c.text.is_empty()) { vec![Line::default()] } else { chunk_rows(l, width).into_iter().map(|r| r.line).collect() }).collect();
     let w = lines.iter().map(|l| spans_width(&l.spans)).max().unwrap_or(0).min(area.width as usize) as u16;
     let h = (lines.len() as u16).min(area.height);
-    // 가로는 가운데, 세로는 위에서 1/3쯤 (nvim 시작 화면처럼)
     let x = area.x + (area.width - w) / 2;
     let y = area.y + (area.height - h) / 3;
     f.render_widget(Paragraph::new(lines), Rect { x, y, width: w, height: h });

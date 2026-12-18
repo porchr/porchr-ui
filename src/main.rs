@@ -73,6 +73,7 @@ mod sessions;
 mod sessionwin;
 mod slash;
 mod sound;
+mod snapshot;
 mod splits;
 mod tabs;
 mod theme;
@@ -416,6 +417,10 @@ async fn main() -> Result<()> {
     // 켤 때 터미널에 묻는 동안 친 키: 버리지 않고 먼저 낸다
     let typed = termkeys::typed_keys(&detected.typed);
     let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx, typed, prep_rx).await;
+    // 닫을 때의 화면을 띄운 폴더의 ui-snapshot으로 (porchr#79: 다음 시작 화면의 Restore)
+    if result.is_ok() {
+        app.save_snapshot(true);
+    }
     app.pane_mark.release(&tmuxpane::RealTmux);
     leave_images(&app.state.gfx);
     let off = app.paste_events.suspend();

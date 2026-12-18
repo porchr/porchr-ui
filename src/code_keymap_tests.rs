@@ -238,3 +238,41 @@ fn setup_keymap_page_is_drawn_by_pickers() {
     let scr = t.frame();
     assert!(scr.contains("Esc 이번에는 건너뛰기") && !scr.contains("건너뛰기 ("), "{scr}");
 }
+
+/// 시작 화면 (porchr-ui를 세션 없이 켰을 때): 화면 묶음 start 플러그인이 제목과 메뉴를 그린다 (이름 왼쪽, 키 오른쪽 열, 메뉴 차례), 입력창이
+/// 없다. 조작 플러그인과 상관없이 같은 한 글자 키 (porchr-nvim·normal 조작): s는 되살리기, q는 나가기, n은 welcome(입력창, 그 뒤 글자는 입력)
+#[test]
+fn start_screen_has_the_same_keys_for_both_controls() {
+    let start = || {
+        let mut st = UiState::new(String::new(), "/w".into(), None);
+        st.launch_cwd = Some("/w".into());
+        st.tab = crate::splits::Tab::start();
+        st.focus = WinName::START;
+        st
+    };
+    for nvim in [true, false] {
+        let mut t = if nvim { T::new(true, None, start()) } else { normal(start()) };
+        let scr = t.frame();
+        assert!(scr.contains("porchr"), "{scr}");
+        let mut last = 0;
+        let mut col = None;
+        for (label, key) in [("세션 찾기", "f"), ("캔버스 찾기", "c"), ("Restore", "s"), ("최근 세션", "r"), ("새 세션", "n"), ("세션 글 찾기", "/"), ("세션 트리", "e"), ("나가기", "q")] {
+            let (i, l) = scr.lines().enumerate().find(|(_, l)| l.contains(label) && l.trim_end().ends_with(key)).unwrap_or_else(|| panic!("{label} {key} (nvim {nvim})\n{scr}"));
+            assert!(i > last, "메뉴 차례: {label}\n{scr}");
+            last = i;
+            let at = unicode_width::UnicodeWidthStr::width(l.trim_end());
+            assert_eq!(*col.get_or_insert(at), at, "키는 한 열: {label}\n{scr}");
+        }
+        assert!(!scr.contains("┌ 입력"), "입력창이 없다 (nvim {nvim}): {scr}");
+        assert_eq!(t.press("s"), vec![Effect::RestoreSnapshot], "nvim {nvim}");
+        assert_eq!(t.press("q"), vec![Effect::Quit], "nvim {nvim}");
+        t.press("n");
+        assert_eq!(t.st.focus, WinName::INPUT, "n: welcome의 입력창 (nvim {nvim})");
+        let scr = t.frame();
+        assert!(scr.contains("┌ 입력") && scr.contains("새 세션을 연다"), "{scr}");
+        if !nvim {
+            t.press("q");
+            assert_eq!(t.st.input.text(), "q", "welcome 입력창에서 q는 글자");
+        }
+    }
+}

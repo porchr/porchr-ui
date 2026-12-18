@@ -150,6 +150,10 @@ pub enum Action {
     TabOnly,
     Cancel,
     NewSession,
+    /// 시작 화면을 welcome으로 (porchr#79 시작 화면 `n`): 입력창에 첫 글을 쓰면 띄운 폴더에 새 세션. 시작 화면이 아니면 알리기만
+    StartNew,
+    /// 직전 ui-snapshot을 되살린다 (porchr#79 시작 화면 `s`, snapshot.rs): 이 porchr-ui를 켤 때 읽은 것, 묻지 않는다. 없으면 알리기만
+    SnapshotRestore,
     /// 지금 세션 fork: 같은 폴더에 새 세션, 그 대화는 이 세션의 대화를 이어받는다. 내장 키는 없다
     SessionFork,
     /// 지금 세션의 폴더에 sub 세션: 지금 세션이 main이면 그 아래, sub면 그 main 아래. 내장 키는 없다
@@ -270,6 +274,8 @@ const SCREEN_ACTIONS: &[&str] = &[
     // canvas 고르기 창 (porchr#46): 대화를 보이는 window를 나눌 때 엔진이 `{ where }`와 함께 부른다. 이 탭의 buffer 고르기 창
     "canvas.pick",
     "buffer.pick",
+    // 최근 세션 고르기 창 (porchr#79 시작 화면 `r`): 최근 활동 순, 맨 위가 직전 세션
+    "session.recent",
 ];
 
 /// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`)
@@ -417,6 +423,8 @@ impl Action {
         Action::TabOnly,
         Action::Cancel,
         Action::NewSession,
+        Action::StartNew,
+        Action::SnapshotRestore,
         Action::NewSubSession,
         Action::SessionFork,
         Action::TasksJump,
@@ -572,6 +580,8 @@ impl Action {
             Action::TabOnly => "tab.only",
             Action::Cancel => "agent.cancel",
             Action::NewSession => "session.new",
+            Action::StartNew => "start.new",
+            Action::SnapshotRestore => "snapshot.restore",
             Action::NewSubSession => "session.new_sub",
             Action::SessionFork => "session.fork",
             Action::TasksJump => "tasks.jump",
@@ -738,6 +748,8 @@ impl Action {
             Action::TabOnly => t!("keymap.tab_only"),
             Action::Cancel => t!("keymap.cancel"),
             Action::NewSession => t!("keymap.new_session"),
+            Action::StartNew => t!("keymap.start_new"),
+            Action::SnapshotRestore => t!("keymap.snapshot_restore"),
             Action::NewSubSession => t!("keymap.new_sub_session"),
             Action::SessionFork => t!("keymap.session_fork"),
             Action::TasksJump => t!("keymap.tasks_jump"),
@@ -866,6 +878,15 @@ pub const BUILTIN: &[(Place, &str, Bind)] = &[
     (Place::Win(WinName::TREE), "Enter", Bind::Component("tree.open")),
     (Place::Win(WinName::TREE), "Del", Bind::Component("tree.delete")),
     (Place::Win(WinName::TREE), "Esc", Bind::Act(Action::FocusInput)),
+    // 시작 화면 (porchr#79): 입력창이 없어 한 글자 키. 조작 플러그인도 같은 키를 묶는다 (view.rs 시작 화면 메뉴가 이 창의 키를 보인다)
+    (Place::Win(WinName::START), "f", Bind::Component("session.pick")),
+    (Place::Win(WinName::START), "c", Bind::Component("canvas.pick")),
+    (Place::Win(WinName::START), "s", Bind::Act(Action::SnapshotRestore)),
+    (Place::Win(WinName::START), "r", Bind::Component("session.recent")),
+    (Place::Win(WinName::START), "n", Bind::Act(Action::StartNew)),
+    (Place::Win(WinName::START), "/", Bind::Component("search.sessions")),
+    (Place::Win(WinName::START), "e", Bind::Component("tree.toggle")),
+    (Place::Win(WinName::START), "q", Bind::Act(Action::Quit)),
 ];
 
 /// 내장 키맵이 묶는 것: 엔진 동작, 또는 화면 플러그인이 등록하는 부품 동작의 이름. 부품 동작은 누를 때 푼다: 플러그인이 그 이름으로
@@ -911,6 +932,8 @@ fn component_label(n: &'static str) -> Cow<'static, str> {
         "tree.delete" => t!("keymap.tree_delete"),
         "session.pick" => t!("keymap.session_pick"),
         "search.sessions" => t!("keymap.search_sessions"),
+        "session.recent" => t!("keymap.session_recent"),
+        "canvas.pick" => t!("keymap.canvas_pick"),
         n => Cow::Borrowed(n),
     }
 }
@@ -925,6 +948,11 @@ pub fn builtin_screen_key_names() -> Vec<(&'static str, String)> {
         }
     }
     v
+}
+
+/// 내장 키맵의 시작 화면 키 (porchr#79): (동작 이름, 키, 설명) 표의 차례로. 시작 화면 메뉴가 보인다 (`UiState::start_keys`)
+pub fn builtin_start_keys() -> Vec<(String, String, String)> {
+    BUILTIN.iter().filter(|(p, _, _)| *p == Place::Win(WinName::START)).map(|(_, k, b)| (b.name().to_string(), k.to_string(), b.label().into_owned())).collect()
 }
 
 /// 안내 문구에 쓰는 내장 키 이름: "Ctrl+X" (전역 키만, 처음 것. 엔진 동작만)
@@ -1014,6 +1042,20 @@ pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },
+        WinName::START if !global => KeyResult::None,
+        // 시작 화면 (porchr#79): 한 글자 키 (BUILTIN 표와 같다)
+        WinName::START if ctrl || alt => KeyResult::None,
+        WinName::START => match key.code {
+            K::Char('f') => C("session.pick"),
+            K::Char('c') => C("canvas.pick"),
+            K::Char('s') => A(Action::SnapshotRestore),
+            K::Char('r') => C("session.recent"),
+            K::Char('n') => A(Action::StartNew),
+            K::Char('/') => C("search.sessions"),
+            K::Char('e') => C("tree.toggle"),
+            K::Char('q') => A(Action::Quit),
+            _ => KeyResult::None,
+        },
         WinName::TREE if !global => KeyResult::None,
         WinName::TREE => match key.code {
             K::Up => C("tree.up"),
@@ -1090,5 +1132,24 @@ mod tests {
         // 표의 부품 동작 이름표는 내장 키맵의 것 (키맵 목록)
         assert!(BUILTIN.iter().all(|(_, _, b)| !b.label().contains('.')), "부품 동작마다 이름표가 있다");
         assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Left), false), KeyResult::None), "플러그인이 내장 키를 끄면 없다");
+    }
+
+    #[test]
+    fn builtin_start_keys_match_the_table() {
+        // 시작 화면 키 (porchr#79): default_key와 BUILTIN 표가 같다
+        let rows: Vec<(&str, Bind)> = BUILTIN.iter().filter(|(p, _, _)| *p == Place::Win(WinName::START)).map(|(_, k, b)| (*k, *b)).collect();
+        assert_eq!(rows.iter().map(|(k, _)| *k).collect::<String>(), "fcsrn/eq", "메뉴 차례");
+        for (key, b) in rows {
+            let c = key.chars().next().unwrap();
+            let got = match default_key(WinName::START, &KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), true) {
+                KeyResult::Action(a) => Some(Bind::Act(a)),
+                KeyResult::Component(n) => Some(Bind::Component(n)),
+                _ => None,
+            };
+            assert_eq!(got, Some(b), "{key}");
+        }
+        assert!(matches!(default_key(WinName::START, &KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE), false), KeyResult::None));
+        assert!(matches!(default_key(WinName::START, &KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), true), KeyResult::None), "다른 글자는 아무것도");
+        assert!(screen_action("session.recent"));
     }
 }

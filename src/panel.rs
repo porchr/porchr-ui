@@ -507,8 +507,7 @@ impl Panels {
         self.stashed.remove(&id);
     }
 
-    /// 그 탭에 치워 둔 창 이름 (시험)
-    #[cfg(test)]
+    /// 그 탭에 치워 둔 창 이름 (ui-snapshot이 다른 탭의 세션 트리 열림을 본다, 시험)
     pub fn stashed_names(&self, tab: u32) -> Vec<WinName> {
         self.stashed.get(&tab).map(|v| v.iter().map(|w| w.name).collect()).unwrap_or_default()
     }
