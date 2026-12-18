@@ -886,10 +886,10 @@ fn bufferline_items_show_a_state_icon_and_close_on_x() {
     assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", deleting = true }"#), ("✗".into(), "TreeDeleting".into(), false));
     assert_eq!(icon(r#"{ kind = "session" }, { state = "exited" }"#).1, "StateExited");
     assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", background_task_count = 1 }"#), ("↻".into(), "StateIdle".into(), false), "쉬지만 백그라운드 작업이 남았다");
-    // 구분선의 ┴는 항목 사이 │ 바로 아래 그대로
+    // 항목 사이 │ 바로 아래도 구분선 ▔ (칸 맨 위 줄이라 │의 아래 끝과 만난다)
     let second = scr.lines().nth(1).unwrap_or_default();
     let bar = crate::wrap::str_width(&first[..first.find('│').unwrap()]);
-    assert_eq!(second.chars().nth(bar), Some('┴'), "{second:?}");
+    assert_eq!(second.chars().nth(bar), Some('▔'), "{second:?}");
     assert_eq!(icon(r#"{ kind = "canvas" }"#), ("≡".into(), "".into(), false), "canvas buffer는 문서 아이콘 (plain 세트, 항목 색)");
     // 이름을 누르면 그 buffer
     let now = Instant::now();
@@ -908,6 +908,37 @@ fn bufferline_items_show_a_state_icon_and_close_on_x() {
     click(&mut t, x, now + Duration::from_secs(2));
     assert_eq!(t.st.tab.list, vec![Buf::Session("s".into())]);
     assert_eq!(t.st.tab.win(t.st.tab.cur).map(|w| w.buf.clone()), Some(Buf::Session("s".into())));
+}
+
+/// buffer 줄 (porchr#78): 긴 이름은 17글자 + …, 아래 구분선은 칸 맨 위 줄 ▔이고 window 세로 나눔 줄이 닿는 칸만 │ (위 끝이 ▔와 만난다).
+/// 자른 이름을 눌러도 그 buffer
+#[test]
+fn bufferline_cuts_long_names_and_joins_split_lines_to_the_top_rule() {
+    use crate::sessions::tests::info;
+    use crate::splits::Buf;
+    use porchr_proto::SessionState::Idle;
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    let mut long = info("s2", Idle, 2, 2);
+    long.title = Some("아주 긴 세션 이름이 열일곱 글자를 넘는다".into());
+    st.sessions.set_all(vec![info("s", Idle, 3, 3), long]);
+    st.tab.list_push(Buf::Session("s2".into()));
+    let mut t = T::new(true, None, st);
+    t.st.focus = WinName::TRANSCRIPT;
+    t.press("<C-w>v");
+    let scr = t.frame();
+    let first = scr.lines().next().unwrap_or_default().to_string();
+    assert!(first.contains(" 아주 긴 세션 이름이 열일곱 글… ×"), "{first:?}");
+    let second: Vec<char> = scr.lines().nth(1).unwrap_or_default().chars().collect();
+    // 구분선 줄은 모두 한 칸 글자라 글자 차례가 칸이다. 그 아래 줄은 한글(두 칸)이 있어 칸으로 찾는다
+    let vx = second.iter().position(|&c| c == '│').unwrap_or_else(|| panic!("세로 나눔 줄이 구분선에 닿는 칸: {:?}", scr.lines().nth(1)));
+    let third = scr.lines().nth(2).unwrap_or_default();
+    let at = third.char_indices().find(|&(i, _)| crate::wrap::str_width(&third[..i]) == vx).map(|(_, c)| c);
+    assert_eq!(at, Some('│'), "그 아래로 세로 나눔 줄: {third:?}");
+    let rule: String = second.iter().enumerate().filter(|&(x, _)| x != vx).map(|(_, &c)| c).collect();
+    assert!(rule.trim_end().chars().all(|c| c == '▔'), "나머지는 ▔: {rule:?}");
+    let now = Instant::now();
+    click(&mut t, cell(&scr, "아주 긴 세션", 0), now);
+    assert_eq!(t.st.tab.win(t.st.tab.cur).map(|w| w.buf.clone()), Some(Buf::Session("s2".into())));
 }
 
 /// 접힌 작업 과정 줄(porchr#62)을 한 번 누르면 그 작업 과정을 편다 (Enter와 같다). 그 줄 아래 빈 줄을 눌러도 펴지 않는다

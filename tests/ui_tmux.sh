@@ -5114,7 +5114,7 @@ wait_for "세션을 연다" || fail "Space Tab Tab: 새 탭은 welcome"
 wait_tabs " 1  2" || fail "탭이 둘이면 buffer 줄 오른쪽에 탭 번호"
 in_win "첫 탭의 글" && fail "새 탭에는 앞 탭의 대화가 없다"
 has "welcome *$" || fail "새 탭에도 머리줄 (탭 아래 부품은 모든 탭에)"
-screen | sed -n 2p | grep -qE "^─{20,}" || fail "buffer 줄 아래 구분선: $(screen | sed -n 2p)"
+screen | sed -n 2p | grep -qE "^(▔){20,}" || fail "buffer 줄 아래 구분선은 칸 맨 위 줄 ▔: $(screen | sed -n 2p)"
 keys i; text "둘째 탭의 글"; keys Enter
 wait_for "❯ 둘째 탭의 글" || fail "둘째 탭의 첫 글은 그 탭의 새 세션"
 wait_for "$TE" || fail "둘째 탭의 턴"

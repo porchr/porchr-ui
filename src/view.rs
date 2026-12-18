@@ -2589,7 +2589,8 @@ fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, t
 
 /// window 사이 줄 (`WinBorderNC`). `cur`(지금 window의 자리)에 닿는 칸은 `WinBorder`: 세로 줄은 그 window 옆 줄들, 가로 줄은 그 window
 /// 위·아래 칸들, 그리고 그 window 모서리의 이음새. 줄이 만나는 칸은 이음새(`├ ┤ ┬ ┴ ┼`, nvim처럼 반 칸 틈 없이). buffer 자리(`slot`) 맨 위에서 시작하는 세로 줄은 그 위 빈
-/// 여백(`pad`줄까지, 배치의 `pad_top`)을 지나 올라가고, 바로 위 칸이 가로 줄(buffer 줄 아래 구분선)이면 거기에 `┬`로 잇는다
+/// 여백(`pad`줄까지, 배치의 `pad_top`)을 지나 올라가고, 바로 위 칸이 가로 줄(buffer 줄 아래 구분선)이면 거기에 잇는다: 칸 가운데 줄 `─`·`┴`는
+/// `┬`·`┼`로, 칸 맨 위 줄 `▔`는 `│`로 (세로 줄의 위 끝이 `▔`와 만나 ┬ 모양이 된다)
 pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<Rect>, slot: Rect, pad: u16, placed: &[crate::layout::Placed]) {
     use std::collections::HashMap;
     let (dim, lit) = (hl(Hl::WinBorderNC), hl(Hl::WinBorder));
@@ -2665,6 +2666,7 @@ pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<
             let sym = match c.symbol() {
                 "─" => Some("┬"),
                 "┴" => Some("┼"),
+                "▔" => Some("│"),
                 _ => None,
             };
             if let Some(sym) = sym {

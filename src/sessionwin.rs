@@ -417,7 +417,7 @@ mod tests {
         assert_eq!((buf[(vx, r2.y)].fg, buf[(vx, hy)].fg, buf[(r3.x + 1, hy)].fg, buf[(vx, r3.y + 1)].fg), (lit, lit, lit, dim));
     }
 
-    /// 세로 나눔 줄은 대화 칸 위 여백을 지나 올라가고, 바로 위가 가로 줄(buffer 줄 구분선)이면 `┬`로 잇는다. 네 칸 나눔의 가운데는 `┼`
+    /// 세로 나눔 줄은 대화 칸 위 여백을 지나 올라가고, 바로 위가 가로 줄(buffer 줄 구분선)이면 잇는다 (`─`는 `┬`, `▔`는 `│`). 네 칸 나눔의 가운데는 `┼`
     #[test]
     fn split_lines_join_up_through_the_padding_and_cross() {
         let mut s = long();
@@ -449,6 +449,18 @@ mod tests {
         let col: String = (0..8).map(|y| b[(9u16, y)].symbol().to_string()).collect();
         assert_eq!(col, " ┼│││┼││", "구분선의 ┴ 아래로 이어 ┼, 여백 한 줄, 네 칸 가운데 ┼");
         assert_eq!(b[(9u16, 0)].symbol(), " ");
+        // 칸 맨 위에 긋는 구분선 ▔에 닿으면 │ (위 끝이 ▔와 만나 ┬ 모양), 색은 구분선 칸 그대로
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height)).unwrap();
+        t.draw(|f| {
+            for x in 0..20 {
+                f.buffer_mut()[(x, 1)].set_symbol("▔");
+            }
+            crate::view::draw_seps(f, &seps, None, slot, 1, &[]);
+        })
+        .unwrap();
+        let b = t.backend().buffer().clone();
+        let row: String = (0..20).map(|x| b[(x, 1u16)].symbol().to_string()).collect();
+        assert_eq!(row, format!("{}│{}", "▔".repeat(9), "▔".repeat(10)), "구분선 줄에 닿는 칸만 │");
     }
 
     /// 지금 window 표시 (window가 둘 이상일 때): window 안 맨 오른쪽 칸의 위 3줄을 입력창 테두리 색(`WinBorder`)으로 통째로. 그 칸은 모든
