@@ -2799,9 +2799,19 @@ fn start_title(s: &UiState) -> Vec<Vec<crate::panel::Chunk>> {
 /// 시작 화면의 엔진 기본 줄: 제목, 빈 줄, 메뉴 (이름표 왼쪽, 키 오른쪽 열), 코어와 끊겼으면 알림 줄
 fn start_default(title: &[Vec<crate::panel::Chunk>], items: &[StartItem], connected: bool) -> Vec<Vec<crate::panel::Chunk>> {
     let chunk = |t: String, h: Option<&str>| crate::panel::Chunk { text: t, hl: h.map(String::from), ..Default::default() };
-    let mut v: Vec<Vec<crate::panel::Chunk>> = title.to_vec();
-    v.push(vec![]);
     let w = items.iter().map(|i| str_width(&i.label)).max().unwrap_or(0);
+    let kw = items.iter().map(|i| str_width(&i.key)).max().unwrap_or(0);
+    // 제목은 메뉴 폭 가운데에
+    let mut v: Vec<Vec<crate::panel::Chunk>> = title
+        .iter()
+        .map(|l| {
+            let tw: usize = l.iter().map(|c| str_width(&c.text)).sum();
+            let mut line = vec![chunk(" ".repeat((w + 4 + kw).saturating_sub(tw) / 2), None)];
+            line.extend(l.iter().cloned());
+            line
+        })
+        .collect();
+    v.push(vec![]);
     for i in items {
         let pad = " ".repeat(w.saturating_sub(str_width(&i.label)) + 4);
         let hl = if i.available { None } else { Some("Dim") };
@@ -2838,10 +2848,28 @@ fn draw_start(f: &mut Frame, area: Rect, s: &mut UiState) {
     draw_centered(f, area, &chunks);
 }
 
-/// 줄 묶음을 가운데에 (welcome·시작 화면): 가로는 가운데, 세로는 위에서 1/3쯤 (nvim 시작 화면처럼). 넘치는 줄은 감는다
+/// 줄 묶음을 가운데에 (welcome·시작 화면): 가로는 가운데, 세로는 위에서 1/3쯤 (nvim 시작 화면처럼). 넘치는 줄은 감는다. 빈칸만 있는 첫 조각은
+/// 들여쓰기다 (감기가 줄 머리 빈칸을 버리지 않게: 시작 화면 제목을 메뉴 폭 가운데에)
 fn draw_centered(f: &mut Frame, area: Rect, chunks: &[Vec<crate::panel::Chunk>]) {
     let width = (area.width as usize).max(1);
-    let lines: Vec<Line> = chunks.iter().flat_map(|l| if l.iter().all(|c| c.text.is_empty()) { vec![Line::default()] } else { chunk_rows(l, width).into_iter().map(|r| r.line).collect() }).collect();
+    let lines: Vec<Line> = chunks
+        .iter()
+        .flat_map(|l| {
+            if l.iter().all(|c| c.text.is_empty()) {
+                return vec![Line::default()];
+            }
+            let lead = l.len() > 1 && l[0].text.chars().all(|ch| ch == ' ');
+            let indent = if lead { str_width(&l[0].text).min(width.saturating_sub(1)) } else { 0 };
+            let rest = if lead { &l[1..] } else { &l[..] };
+            let mut rows: Vec<Line> = chunk_rows(rest, width - indent).into_iter().map(|r| r.line).collect();
+            if indent > 0 {
+                for row in rows.iter_mut() {
+                    row.spans.insert(0, Span::raw(" ".repeat(indent)));
+                }
+            }
+            rows
+        })
+        .collect();
     let w = lines.iter().map(|l| spans_width(&l.spans)).max().unwrap_or(0).min(area.width as usize) as u16;
     let h = (lines.len() as u16).min(area.height);
     let x = area.x + (area.width - w) / 2;

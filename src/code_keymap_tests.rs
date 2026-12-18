@@ -253,7 +253,10 @@ fn start_screen_has_the_same_keys_for_both_controls() {
     for nvim in [true, false] {
         let mut t = if nvim { T::new(true, None, start()) } else { normal(start()) };
         let scr = t.frame();
-        assert!(scr.contains("porchr"), "{scr}");
+        let title = scr.lines().position(|l| l.trim() == "porchr").unwrap_or_else(|| panic!("{scr}"));
+        let lead = |l: &str| l.len() - l.trim_start().len();
+        let menu = scr.lines().find(|l| l.contains("세션 찾기")).unwrap();
+        assert!(lead(scr.lines().nth(title).unwrap()) > lead(menu) + 4, "제목은 메뉴 폭 가운데에: {scr}");
         let mut last = 0;
         let mut col = None;
         for (label, key) in [("세션 찾기", "f"), ("캔버스 찾기", "c"), ("Restore", "s"), ("최근 세션", "r"), ("새 세션", "n"), ("세션 글 찾기", "/"), ("세션 트리", "e"), ("나가기", "q")] {
