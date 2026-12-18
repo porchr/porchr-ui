@@ -149,7 +149,7 @@ count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
 wait_for_gone() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
 # 에이전트 줄(진행 줄)의 도는 아이콘 (아무 칸이나) + 하는 일. 설정 lang과 상관없이 영어 하나 ("Thinking…", "Writing…", "Running a tool…", porchr#8)
-SPIN='^  [·✢✳✶✻✽] [A-Z][a-z ]*…'
+SPIN='^  [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] [A-Z][a-z ]*…'
 # 턴 끝 줄 (Claude Code 모양 `✻ Worked for 3s · done 3:10 AM`, 영어 하나)
 TE='✻ Worked for '
 wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
@@ -534,7 +534,7 @@ SID3="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID3" --no-keymap
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
 wait_for "$SPIN" || fail "에이전트 줄에 턴 진행(도는 아이콘)이 보여야 한다"
-# 도는 아이콘은 120ms마다 칸이 바뀐다 (Claude Code와 같은 · ✢ ✳ ✶ ✻ ✽). 1초 동안 두 가지 넘는 칸이 보여야 한다
+# 도는 아이콘은 80ms마다 칸이 바뀐다 (점자 스피너 ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏). 1초 동안 두 가지 넘는 칸이 보여야 한다
 samples="$(for _ in 1 2 3 4 5 6 7 8 9 10; do screen | grep "$SPIN" | head -1 | awk '{print $1}'; sleep 0.1; done)"
 # 바이트로 견준다 (UTF-8 정렬 규칙에서는 이 기호들이 모두 같은 글자로 묶인다)
 frames="$(LC_ALL=C sort -u <<<"$samples" | wc -l | tr -d ' ')"

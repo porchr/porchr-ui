@@ -10,9 +10,10 @@
 //! 부품 플러그인의 아이콘은 그 플러그인 것이다: 세트가 부품 아이콘 이름도 받아(트리의 `FolderOpen`·`FolderClosed`·`Picked` 등) 플러그인이
 //! `porchr.icons.get(이름, 기본값)`으로 읽는다. 옮기는 동안의 내장 부품(알림)은 여기 이름을 쓴다
 //!
-//! **도는 아이콘** (에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션): 모든 세트가 Claude Code와 같은 글리프 애니메이션
-//! `· ✢ ✳ ✶ ✻ ✽`(갔다가 돌아온다, 120ms마다)이다 (세트가 바꾸지 않는다). 지금 칸은 시각으로 정하고(`spinner`),
-//! 화면 플러그인은 조각의 `anim`(같은 시작·120ms)으로 돌리고, 엔진은 그 칸 때에 깨어나 다시 그린다 (`tick`: 엔진이 그리는
+//! **도는 아이콘** (에이전트 줄의 턴 진행, 트리·buffer 줄·고르기 창의 도는 세션): 모든 세트가 점자 스피너
+//! `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏`(한 방향으로 돈다, 80ms마다)이다 (세트가 바꾸지 않는다). 점자는 흔한 고정폭 글꼴에 있고
+//! Ghostty 같은 터미널은 글꼴 없이 직접 그려 칸 가운데에 있다 (전의 `· ✢ ✳ ✶ ✻ ✽`는 흔한 글꼴에 없어 칸마다 대체 글꼴이 달라
+//! 쏠려 보였다). 지금 칸은 시각으로 정하고(`spinner`), 화면 플러그인은 조각의 `anim`(같은 시작·80ms)으로 돌리고, 엔진은 그 칸 때에 깨어나 다시 그린다 (`tick`: 엔진이 그리는
 //! 도는 아이콘은 없다. `porchr.icons.get("SessionRunning")`은 지금 칸)
 
 use porchr_proto::ToolKind;
@@ -21,11 +22,11 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// 도는 아이콘의 칸 (Claude Code의 macOS 글리프). 갔다가 돌아온다
-const SPINNER: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✽", "✻", "✶", "✳", "✢", "·"];
-/// 한 칸의 시간 (Claude Code와 같다)
-const SPINNER_STEP: Duration = Duration::from_millis(120);
-/// 시험은 한 칸(✻)에 멈춰 둔다 (그린 화면이 시각에 따라 바뀌지 않게)
+/// 도는 아이콘의 칸 (점자 스피너). 한 방향으로 돈다
+const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// 한 칸의 시간 (점자 스피너에 흔한 값)
+const SPINNER_STEP: Duration = Duration::from_millis(80);
+/// 시험은 한 칸(⠼)에 멈춰 둔다 (그린 화면이 시각에 따라 바뀌지 않게)
 #[cfg(test)]
 const FROZEN_DEFAULT: Option<usize> = Some(4);
 #[cfg(not(test))]
@@ -382,16 +383,18 @@ mod tests {
     ];
 
     #[test]
-    fn spinner_turns_like_claude_code() {
-        assert_eq!(get_named("SessionRunning"), Some("✻"), "시험에서는 ✻에 멈춰 있다");
+    fn spinner_is_braille_in_every_set() {
+        assert_eq!(get_named("SessionRunning"), Some("⠼"), "시험에서는 ⠼에 멈춰 있다");
         use_test_nerd(true);
-        assert_eq!(get_named("SessionRunning"), Some("✻"), "nerd도 같은 애니메이션");
+        assert_eq!(get_named("SessionRunning"), Some("⠼"), "nerd도 같은 애니메이션");
         use_test_nerd(false);
         let frames: Vec<&str> = (0..SPINNER.len()).map(|i| {
             freeze_spinner(Some(i));
             spinner()
         }).collect();
-        assert_eq!(frames.join(""), "·✢✳✶✻✽✽✻✶✳✢·");
+        assert_eq!(frames.join(""), "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", "한 방향으로 돈다");
+        assert_eq!(SPINNER_STEP, Duration::from_millis(80));
+        assert!(SPINNER.iter().all(|f| str_width(f) == 1), "한 칸");
         freeze_spinner(None);
         assert!(SPINNER.contains(&spinner()));
         freeze_spinner(FROZEN_DEFAULT);

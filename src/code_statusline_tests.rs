@@ -143,8 +143,8 @@ fn progress_line_shows_turn_progress_and_waits() {
     s.st.apply_event(&ev);
     let scr = s.screen(100, 14);
     let line = scr.lines().find(|l| l.contains("Thinking…")).expect(&scr);
-    // 설정 lang(시험은 한국어)과 상관없이 영어 하나. 도는 글리프는 시험에서 첫 칸(·)에 멈춰 있다
-    assert!(line.contains("· Thinking… (1m 15s) · Ctrl+X to stop"), "{line}");
+    // 설정 lang(시험은 한국어)과 상관없이 영어 하나. 도는 글리프는 시험에서 첫 칸(⠋)에 멈춰 있다
+    assert!(line.contains("⠋ Thinking… (1m 15s) · Ctrl+X to stop"), "{line}");
     let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
     assert_eq!(scr.lines().position(|l| l.contains("Thinking…")), Some(input_top - 2), "대화 창 맨 아래, 대화 창과 입력창 사이는 한 줄\n{scr}");
     assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "띄운 줄은 비어 있다\n{scr}");
@@ -152,7 +152,7 @@ fn progress_line_shows_turn_progress_and_waits() {
     // 응답 길이 ÷ 4가 토큰 (코어 알림 session.turn_progress)
     s.st.transcript.status.set_turn_chars(4_800);
     let scr = s.screen(100, 14);
-    assert!(scr.contains("· Thinking… (1m 15s · ↓ 1.2k tokens) · Ctrl+X to stop"), "{scr}");
+    assert!(scr.contains("⠋ Thinking… (1m 15s · ↓ 1.2k tokens) · Ctrl+X to stop"), "{scr}");
     // 대화 창이 아주 낮으면 띄우지 않는다
     let scr = s.screen(100, 9);
     let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();

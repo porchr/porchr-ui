@@ -699,13 +699,13 @@ fn icons_mail_step_and_spinner() {
     let scr = t.frame();
     assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "{scr}");
     assert!(scr.contains("b2 ② 분석") && scr.contains("✉2"), "{scr}");
-    assert!(scr.contains("❯ ·  s") || scr.contains("❯   ·  s"), "도는 세션: 시험은 도는 글의 첫 칸에 멈춰 둔다\n{scr}");
+    assert!(scr.contains("❯ ⠋  s") || scr.contains("❯   ⠋  s"), "도는 세션: 시험은 도는 글의 첫 칸에 멈춰 둔다\n{scr}");
     let anim = {
         let p = t.st.panels.borrow();
         let w = p.win(WinName::TREE).unwrap();
         p.lines_of(w).iter().flat_map(|l| l.chunks.iter()).find_map(|c| c.anim.clone()).expect("도는 세션의 anim")
     };
-    assert_eq!((anim.ms, anim.frames.len(), anim.frames[4].as_str()), (120, 12, "✻  "), "엔진의 도는 아이콘과 같은 칸·시간");
+    assert_eq!((anim.ms, anim.frames.len(), anim.frames[4].as_str()), (80, 10, "⠼  "), "엔진의 도는 아이콘과 같은 칸·시간");
     crate::icons::use_test_nerd(true);
     t.press("q");
     t.press("<Space>e");

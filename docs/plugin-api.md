@@ -478,7 +478,7 @@ AgentBusy = { link = "Warn", bold = false }  # follow it and change a little
 | Function | Meaning |
 |---|---|
 | `set(name, { IconName = "glyph", … })` | Define an icon set, or add to it. A glyph is one cell or empty. Names: the engine's icons, or your own names in the highlight group form |
-| `get(name, default?)` | The glyph in the current set. Not in the set: an engine icon gives its `plain` glyph (the `ToolKind*` icons have none: `default` or `""`), your own name gives `default` (or `""`). `"SessionRunning"` gives the current frame of the spinner `· ✢ ✳ ✶ ✻ ✽` (120 ms) |
+| `get(name, default?)` | The glyph in the current set. Not in the set: an engine icon gives its `plain` glyph (the `ToolKind*` icons have none: `default` or `""`), your own name gives `default` (or `""`). `"SessionRunning"` gives the current frame of the spinner (the braille spinner `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏` in every set, 80 ms) |
 
 The current set: `[ui] icons` > `porchr.opt.icons` > `plain` (an unknown set gives a notice and `plain`). Engine icon names: `SessionIdle` `SessionWaiting` `SessionExited` `ToolRunning` `ToolDone` `ToolFailed` `ToolUnknown` `Plan` `Permission` `Question` `Error` `Mail` `MailReport` `FlowGate` `FlowReport` `Forked` `Adopted` `AutoWaiting` `AutoContinued` `AutoStopped` `NotifyWarn` `NotifyError`, and the tool kind icons `ToolKindRead` `ToolKindEdit` `ToolKindDelete` `ToolKindMove` `ToolKindSearch` `ToolKindExecute` `ToolKindThink` `ToolKindFetch` `ToolKindSwitchMode` `ToolKindOther` (shown after the state icon only if the set defines them).
 

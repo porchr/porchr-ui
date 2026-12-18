@@ -872,16 +872,16 @@ fn bufferline_items_show_a_state_icon_and_close_on_x() {
     let mut t = T::new(true, None, st);
     let scr = t.frame();
     let first = scr.lines().next().unwrap_or_default().to_string();
-    // 도는 세션(s2)은 도는 아이콘 (시험은 첫 칸 ·에 멈춰 둔다)
+    // 도는 세션(s2)은 도는 아이콘 (시험은 첫 칸 ⠋에 멈춰 둔다)
     let idle = crate::icons::get_named("SessionIdle").unwrap();
-    assert!(first.starts_with(&format!(" {idle} 세션 s × │ · 세션 s2 × │ {idle} 세션 s3 × ")), "{first:?}");
+    assert!(first.starts_with(&format!(" {idle} 세션 s × │ ⠋ 세션 s2 × │ {idle} 세션 s3 × ")), "{first:?}");
     let icon = |lua: &str| -> (String, String, bool) {
         t.h.lua
             .load(format!(r#"local c = require("porchr_code.bufferline").icon({lua}) return c[1], c[2] or "", c.anim ~= nil"#))
             .eval()
             .unwrap()
     };
-    assert_eq!(icon(r#"{ kind = "session" }, { state = "running" }"#), ("·".into(), "StateRunning".into(), true));
+    assert_eq!(icon(r#"{ kind = "session" }, { state = "running" }"#), ("⠋".into(), "StateRunning".into(), true));
     assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", waiting = 2 }"#), (crate::icons::get_named("SessionWaiting").unwrap().into(), "StateWaiting".into(), false));
     assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", deleting = true }"#), ("✗".into(), "TreeDeleting".into(), false));
     assert_eq!(icon(r#"{ kind = "session" }, { state = "exited" }"#).1, "StateExited");

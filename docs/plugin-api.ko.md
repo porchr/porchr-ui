@@ -478,7 +478,7 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 | 함수 | 뜻 |
 |---|---|
 | `set(name, { 아이콘이름 = "글리프", … })` | 아이콘 세트를 정하거나 더한다. 글리프는 한 칸이거나 빈 글. 이름: 엔진 아이콘 이름, 또는 이름표 꼴의 자기 이름 |
-| `get(name, default?)` | 지금 세트의 글리프. 세트에 없으면 엔진 아이콘은 `plain` 글리프(`ToolKind*`는 `plain` 글리프가 없어 `default`나 `""`), 자기 이름은 `default` (없으면 `""`). `"SessionRunning"`은 도는 아이콘 `· ✢ ✳ ✶ ✻ ✽`(120 ms)의 지금 칸 |
+| `get(name, default?)` | 지금 세트의 글리프. 세트에 없으면 엔진 아이콘은 `plain` 글리프(`ToolKind*`는 `plain` 글리프가 없어 `default`나 `""`), 자기 이름은 `default` (없으면 `""`). `"SessionRunning"`은 도는 아이콘(모든 세트에서 점자 스피너 `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏`, 80 ms)의 지금 칸 |
 
 쓰는 세트: `[ui] icons` > `porchr.opt.icons` > `plain` (없는 세트면 알리고 `plain`). 엔진 아이콘 이름: `SessionIdle` `SessionWaiting` `SessionExited` `ToolRunning` `ToolDone` `ToolFailed` `ToolUnknown` `Plan` `Permission` `Question` `Error` `Mail` `MailReport` `FlowGate` `FlowReport` `Forked` `Adopted` `AutoWaiting` `AutoContinued` `AutoStopped` `NotifyWarn` `NotifyError`, 도구 종류 아이콘 `ToolKindRead` `ToolKindEdit` `ToolKindDelete` `ToolKindMove` `ToolKindSearch` `ToolKindExecute` `ToolKindThink` `ToolKindFetch` `ToolKindSwitchMode` `ToolKindOther` (세트가 정했을 때만 상태 아이콘 뒤에 붙는다).
 
