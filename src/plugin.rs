@@ -4564,8 +4564,8 @@ mod tests {
         assert_eq!(st.selected, 4, "맞는 묶음이 없으면 마지막 키(])를 혼자 다시 처리한다");
         press(&mut h, &mut st, "z[[");
         assert_eq!(st.selected, 3, "za의 앞부분 z 다음의 [도 사라지지 않는다");
-        press(&mut h, &mut st, "ia");
-        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "본문에서 i·a는 아무것도 하지 않는다");
+        press(&mut h, &mut st, "op");
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "본문에서 o·p는 아무것도 하지 않는다 (i a I A는 입력창으로: nvim_i_a_in_the_transcript_and_a_canvas_go_to_the_input)");
         press(&mut h, &mut st, "<C-j>");
         assert_eq!(st.focus, WinName::INPUT, "Ctrl+j 아래 창(입력창)");
         press(&mut h, &mut st, "jk<CR>");
@@ -4681,8 +4681,8 @@ mod tests {
         assert_eq!(st.input.text(), "next\n");
         press(&mut h, &mut st, "ㅕ");
         assert_eq!(st.input.text(), "[]\nnext\n");
-        // 대화 창에서는 편집 키가 입력창을 건드리지 않는다 (본문은 읽기 전용)
-        press(&mut h, &mut st, "<C-k>ddxpuiao");
+        // 대화 창에서는 편집 키가 입력창을 건드리지 않는다 (본문은 읽기 전용. i a I A는 입력창으로 간다)
+        press(&mut h, &mut st, "<C-k>ddxpuo");
         assert_eq!((st.focus, st.input.text(), st.mode_label.as_deref()), (WinName::TRANSCRIPT, "[]\nnext\n", Some("NORMAL")));
         // 보내면 실행 취소 기록도 비운다
         press(&mut h, &mut st, "<C-j>");
@@ -4734,10 +4734,10 @@ mod tests {
         assert_eq!(press(&mut h, &mut st, "yy"), vec![Effect::Copy("ls -la\n".into())]);
         assert_eq!(press(&mut h, &mut st, "wye"), vec![Effect::Copy("-la".into())], "w e: 단어 이동과 y + 이동 (-는 따로 한 단어, vim과 같다)");
         assert_eq!(press(&mut h, &mut st, "0viwy"), vec![Effect::Copy("ls".into())]);
-        // 읽기 전용: visual의 d는 아무것도 하지 않고 고르기도 남는다. i a o p x u도
+        // 읽기 전용: visual의 d는 아무것도 하지 않고 고르기도 남는다. o p x u도 (i a I A는 입력창으로 간다: 아래 시험)
         press(&mut h, &mut st, "vd");
         assert_eq!(st.mode_label.as_deref(), Some("VISUAL"));
-        press(&mut h, &mut st, "<Esc>iaopxu");
+        press(&mut h, &mut st, "<Esc>opxu");
         assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), WinName::TRANSCRIPT));
         assert!(st.input.is_empty() && st.notice.is_none(), "본문에서 u는 '되돌릴 것이 없다'도 띄우지 않는다");
         // Y: 블록 원문 (Markdown 그대로)
@@ -7372,6 +7372,72 @@ error('x')
         press(&mut h, &mut st, "0vey");
         assert_eq!(st.register.text, "첫 줄", "v로 고르고 y (한 글자 낱말 위의 e는 다음 낱말 끝: vim과 같다)");
         assert!(st.visual().is_none(), "복사하면 고르기는 끝난다");
+    }
+
+    /// 대화 창·canvas window의 normal i a I A (porchr-nvim#1): 입력창으로 가서 INSERT. i a는 입력창의 지난 커서 자리에서 (i 앞, a 뒤),
+    /// I는 글 맨 앞, A는 글 맨 끝. 숫자 접두는 버린다. 연산자 뒤 글 대상(yiw)·visual의 i a·Enter는 그대로
+    #[test]
+    fn nvim_i_a_in_the_transcript_and_a_canvas_go_to_the_input() {
+        use crate::model::Item;
+        let dir = crate::testdir::TestDir::new("canvas-insert");
+        let canvas = crate::canvas::tests::canvas_file(&dir, "a.md", "캔버스 글\n");
+        let mut h = nvim();
+        let mut st = state();
+        st.cwd = dir.display().to_string();
+        st.transcript.items = crate::tracked::TrackedVec::from(vec![
+            Item::User { text: "질문".into(), message_id: None, images: vec![] },
+            Item::Agent { text: "답 글 하나".into(), message_id: None, open: false },
+        ]);
+        h.start(&mut st);
+        st.input.set_text("abc\n  def");
+        st.input.set_cursor(1);
+        crate::view::screen(&mut st, 60, 20);
+        let to_transcript = |h: &mut PluginHost, st: &mut UiState| {
+            st.set_focus(WinName::TRANSCRIPT);
+            crate::view::screen(st, 60, 20);
+            assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        };
+        let inserting = |st: &UiState| (st.focus, st.mode_label.clone(), st.input.cursor());
+        to_transcript(&mut h, &mut st);
+        press(&mut h, &mut st, "i");
+        assert_eq!(inserting(&st), (WinName::INPUT, Some("INSERT".into()), 1), "i: 지난 커서 글자 앞");
+        press(&mut h, &mut st, "X<Esc>");
+        assert_eq!((st.input.text(), st.input.cursor()), ("aXbc\n  def", 1), "Esc로 나오면 커서는 친 글자 위");
+        to_transcript(&mut h, &mut st);
+        press(&mut h, &mut st, "a");
+        assert_eq!(inserting(&st), (WinName::INPUT, Some("INSERT".into()), 2), "a: 지난 커서 글자 뒤 (쓰던 자리)");
+        press(&mut h, &mut st, "Y<Esc>");
+        assert_eq!(st.input.text(), "aXYbc\n  def");
+        to_transcript(&mut h, &mut st);
+        press(&mut h, &mut st, "I");
+        assert_eq!(inserting(&st), (WinName::INPUT, Some("INSERT".into()), 0), "I: 글 맨 앞");
+        press(&mut h, &mut st, "<Esc>");
+        to_transcript(&mut h, &mut st);
+        press(&mut h, &mut st, "A");
+        assert_eq!(inserting(&st), (WinName::INPUT, Some("INSERT".into()), "aXYbc\n  def".len()), "A: 글 맨 끝 (빈칸으로 시작하는 줄이어도)");
+        press(&mut h, &mut st, "E<Esc>");
+        // 숫자 접두는 버린다 (INSERT를 되풀이하지 않는다)
+        to_transcript(&mut h, &mut st);
+        press(&mut h, &mut st, "3i");
+        assert_eq!(st.focus, WinName::INPUT);
+        press(&mut h, &mut st, "Z<Esc>");
+        assert_eq!(st.input.text().matches('Z').count(), 1, "{}", st.input.text());
+        // 연산자 뒤 글 대상·visual의 i a·Enter는 그대로 (대화 창에 남는다)
+        to_transcript(&mut h, &mut st);
+        press(&mut h, &mut st, "gg");
+        assert_eq!(press(&mut h, &mut st, "yiw"), vec![Effect::Copy("질문".into())]);
+        assert_eq!(st.focus, WinName::TRANSCRIPT, "yiw");
+        press(&mut h, &mut st, "viw");
+        assert_eq!((st.focus, st.mode_label.as_deref()), (WinName::TRANSCRIPT, Some("VISUAL")), "viw");
+        press(&mut h, &mut st, "<Esc>");
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.focus, WinName::TRANSCRIPT, "Enter는 블록 펼치기");
+        // canvas window도 같다
+        st.open_canvas(canvas, crate::bufwin::Where::Right);
+        crate::view::screen(&mut st, 60, 20);
+        assert_eq!(st.focus, crate::splits::canvas_name(2));
+        press(&mut h, &mut st, "A");
+        assert_eq!((st.focus, st.mode_label.as_deref(), st.input.cursor()), (WinName::INPUT, Some("INSERT"), st.input.text().len()), "canvas window의 A");
     }
 
     /// buffer 키 (porchr#46, LazyVim): ]b [b H L은 이 탭 buffer 목록의 다음·앞 (세션 목록이 아니다), <leader>bb는 이 window의 바로 전

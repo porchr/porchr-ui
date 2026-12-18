@@ -640,13 +640,14 @@ hdr_has "ctx 2%" || fail "머리줄에 문맥 사용량이 보여야 한다"
 has " NORMAL │" && fail "아래 상태줄은 없앴다"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL이 되어야 한다 (입력창에 남는다)"
 keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창에 가면 커서가 맨 아래 줄 (마지막 블록)"
-text "i"; sleep 0.2
-has "입력 · INSERT" && fail "본문에서 i는 아무것도 하지 않는다"
+text "i"; wait_for "입력 · INSERT" || fail "본문에서 i는 입력창으로 가서 INSERT (porchr-nvim#1)"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
+keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창에 다시 (맨 아래 줄)"
 text "[["; wait_for "▌ ok" || fail "[[로 앞 블록"
 text "gg"; wait_for "▌ ❯ 암호는" || fail "gg로 맨 위 줄"
 text "ㅓㅓ"; wait_for "▌ ok" || fail "한글 입력 상태의 ㅓ도 j로 먹어야 한다 (화면 줄 이동)"
 text "G"; wait_for "▌ $TE" || fail "G로 맨 아래 줄"
-pass "기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, [[ gg j G (본문 글자 커서), 본문 i 없음 / 한글 자모 ㅓ→j"
+pass "기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, [[ gg j G (본문 글자 커서), 본문 i는 입력창 INSERT / 한글 자모 ㅓ→j"
 keys Space; text "ui"; sleep 0.3
 has "┌ 입력" && fail "Space ui로 입력창을 끈다"
 has "  NORMAL" || fail "입력창이 꺼지면 모드는 에이전트 줄에"
@@ -1241,7 +1242,7 @@ keys C-k; text "Y"; wait_for "블록 원문을 복사했다" || fail "Y 알림"
 keys C-j; text "P"; wait_for "│# 정리" || fail "Y는 블록 원문 (Markdown 그대로)"
 has '이 문서는 \*\*마크다운 렌더링\*\*을' || fail "Y: 굵게 표시(**)도 원문 그대로"
 clear_input
-keys C-k; text "xpdduio"; sleep 0.3
+keys C-k; text "xpdduo"; sleep 0.3
 has "입력 · NORMAL" || fail "본문에서 편집 키는 아무것도 하지 않는다 (INSERT로도 가지 않는다)"
 has "▌ 정리" || fail "본문 글은 그대로"
 pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, [[ 블록, } 블록 안 문단, j 화면 줄, yy(감긴 문단은 한 줄·목록 표시는 글·코드 막대는 빠짐), V j y, Y 원문, 편집 키 없음"
