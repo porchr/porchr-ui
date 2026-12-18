@@ -267,12 +267,20 @@ fn start_screen_has_the_same_keys_for_both_controls() {
             assert_eq!(*col.get_or_insert(at), at, "키는 한 열: {label}\n{scr}");
         }
         assert!(!scr.contains("┌ 입력"), "입력창이 없다 (nvim {nvim}): {scr}");
+        if !nvim {
+            // normal 조작: 시작 화면의 Ctrl+C·Ctrl+D는 두 번 누르면 나가기 (입력창으로 가지 않는다)
+            assert!(t.press("<C-c>").is_empty());
+            assert_eq!(t.press("<C-c>"), vec![Effect::Quit]);
+            assert!(t.press("<C-d>").is_empty());
+            assert_eq!(t.press("<C-d>"), vec![Effect::Quit]);
+            assert_eq!(t.st.focus, WinName::START);
+        }
         assert_eq!(t.press("s"), vec![Effect::RestoreSnapshot], "nvim {nvim}");
         assert_eq!(t.press("q"), vec![Effect::Quit], "nvim {nvim}");
         t.press("n");
         assert_eq!(t.st.focus, WinName::INPUT, "n: welcome의 입력창 (nvim {nvim})");
         let scr = t.frame();
-        assert!(scr.contains("┌ 입력") && scr.contains("새 세션을 연다"), "{scr}");
+        assert!(scr.contains("┌ 입력") && t.st.tab.welcome_win().is_some(), "{scr}");
         if !nvim {
             t.press("q");
             assert_eq!(t.st.input.text(), "q", "welcome 입력창에서 q는 글자");

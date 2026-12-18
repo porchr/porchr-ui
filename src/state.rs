@@ -650,8 +650,8 @@ impl UiState {
     pub fn set_input_from_editor(&mut self, text: String) {
         self.input_shown = true;
         self.visual_stop();
-        // 시작 화면에서 쓴 글: welcome으로 (입력창이 보이게, porchr#79)
-        if self.tab.start_cur() {
+        // 시작 화면에서 쓴 글: welcome으로 (입력창이 보이게, porchr#79). 쓰지 않고 닫았으면 시작 화면 그대로
+        if self.tab.start_cur() && !text.is_empty() {
             self.tab.start_to_welcome();
         }
         if self.focus != WinName::INPUT {
@@ -3242,6 +3242,9 @@ mod tests {
         let keys = s.start_keys.clone();
         let mut s = s.for_welcome();
         assert!(s.restore_ready && s.start_keys == keys);
+        // $EDITOR에서 쓰지 않고 닫으면 시작 화면 그대로, 쓴 글이 있으면 welcome으로 가서 보인다
+        s.set_input_from_editor(String::new());
+        assert!(s.tab.start_cur());
         // app.rs `leave_to_welcome`처럼 입력창으로 가려 하면 시작 화면
         let f = s.usable(WinName::INPUT);
         s.set_focus(f);
