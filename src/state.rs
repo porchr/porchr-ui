@@ -1307,7 +1307,10 @@ impl UiState {
         st.wins.view_mut(WinName::TRANSCRIPT).top = 0;
         st.wins.view_mut(WinName::INPUT).top = 0;
         st.compat = self.compat.clone();
+        // 코어에서 받은 세션 밖 상태 (사용량·에이전트 CLI 상태·설정 파일 [[pinned]]): 다음 알림까지 다시 오지 않는다 (porchr-ui#43)
         st.usage = std::mem::take(&mut self.usage);
+        st.agents = std::mem::take(&mut self.agents);
+        st.pinned = std::mem::take(&mut self.pinned);
         st.core_gap = self.core_gap.clone();
         st.connected = self.connected;
         st.ask_settle = self.ask_settle;
@@ -3122,6 +3125,22 @@ mod tests {
         s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.1");
         let st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
         assert_eq!(st.core_gap, porchr_client::VersionGap::of("0.1.0", "0.1.1"), "세션과 상관없는 것이라 따라간다");
+    }
+
+    /// 코어에서 받은 세션 밖 상태(에이전트 CLI 상태·[[pinned]])는 세션을 바꿔도, welcome으로 가도 그대로 (porchr-ui#43: 전에는 빈 채로
+    /// 다음 알림까지 남았다)
+    #[test]
+    fn agents_and_pinned_follow_session_switch() {
+        let mut s = fresh();
+        let status = porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found: Some(true), version: Some("2.1.335".into()), login: Some(false), login_checked: true };
+        assert_eq!(s.agents.set_all(vec![status.clone()]).len(), 1, "로그인 안 됨을 한 번 알린다");
+        s.pinned = vec![porchr_proto::rpc::PinnedSpec { name: "코딩용".into(), agent: "claude".into(), model: Some("sonnet".into()), effort: None, permission_mode: None }];
+        let mut st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
+        assert_eq!(st.pinned.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["코딩용"]);
+        assert_eq!(st.agents.agents.get("claude").and_then(|a| a.login), Some(false));
+        assert!(st.agents.update(status).is_none(), "이미 알린 문제는 세션을 바꿔도 다시 알리지 않는다");
+        let w = st.for_welcome();
+        assert_eq!((w.pinned.len(), w.agents.agents.len()), (1, 1), "welcome으로 가도 그대로");
     }
 
     #[test]

@@ -149,7 +149,7 @@ count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
 wait_for_gone() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
 # 에이전트 줄(진행 줄)의 도는 아이콘 (아무 칸이나) + 하는 일. 설정 lang과 상관없이 영어 하나 ("Thinking…", "Writing…", "Running a tool…", porchr#8)
-SPIN='^  [·✢✳✶✻✽] [A-Z][a-z ]*…'
+SPIN='^  [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] [A-Z][a-z ]*…'
 # 턴 끝 줄 (Claude Code 모양 `✻ Worked for 3s · done 3:10 AM`, 영어 하나)
 TE='✻ Worked for '
 wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
@@ -534,7 +534,7 @@ SID3="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID3" --no-keymap
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
 wait_for "$SPIN" || fail "에이전트 줄에 턴 진행(도는 아이콘)이 보여야 한다"
-# 도는 아이콘은 120ms마다 칸이 바뀐다 (Claude Code와 같은 · ✢ ✳ ✶ ✻ ✽). 1초 동안 두 가지 넘는 칸이 보여야 한다
+# 도는 아이콘은 80ms마다 칸이 바뀐다 (점자 스피너 ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏). 1초 동안 두 가지 넘는 칸이 보여야 한다
 samples="$(for _ in 1 2 3 4 5 6 7 8 9 10; do screen | grep "$SPIN" | head -1 | awk '{print $1}'; sleep 0.1; done)"
 # 바이트로 견준다 (UTF-8 정렬 규칙에서는 이 기호들이 모두 같은 글자로 묶인다)
 frames="$(LC_ALL=C sort -u <<<"$samples" | wc -l | tr -d ' ')"
@@ -640,13 +640,14 @@ hdr_has "ctx 2%" || fail "머리줄에 문맥 사용량이 보여야 한다"
 has " NORMAL │" && fail "아래 상태줄은 없앴다"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL이 되어야 한다 (입력창에 남는다)"
 keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창에 가면 커서가 맨 아래 줄 (마지막 블록)"
-text "i"; sleep 0.2
-has "입력 · INSERT" && fail "본문에서 i는 아무것도 하지 않는다"
+text "i"; wait_for "입력 · INSERT" || fail "본문에서 i는 입력창으로 가서 INSERT (porchr-nvim#1)"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
+keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창에 다시 (맨 아래 줄)"
 text "[["; wait_for "▌ ok" || fail "[[로 앞 블록"
 text "gg"; wait_for "▌ ❯ 암호는" || fail "gg로 맨 위 줄"
 text "ㅓㅓ"; wait_for "▌ ok" || fail "한글 입력 상태의 ㅓ도 j로 먹어야 한다 (화면 줄 이동)"
 text "G"; wait_for "▌ $TE" || fail "G로 맨 아래 줄"
-pass "기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, [[ gg j G (본문 글자 커서), 본문 i 없음 / 한글 자모 ㅓ→j"
+pass "기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, [[ gg j G (본문 글자 커서), 본문 i는 입력창 INSERT / 한글 자모 ㅓ→j"
 keys Space; text "ui"; sleep 0.3
 has "┌ 입력" && fail "Space ui로 입력창을 끈다"
 has "  NORMAL" || fail "입력창이 꺼지면 모드는 에이전트 줄에"
@@ -1241,7 +1242,7 @@ keys C-k; text "Y"; wait_for "블록 원문을 복사했다" || fail "Y 알림"
 keys C-j; text "P"; wait_for "│# 정리" || fail "Y는 블록 원문 (Markdown 그대로)"
 has '이 문서는 \*\*마크다운 렌더링\*\*을' || fail "Y: 굵게 표시(**)도 원문 그대로"
 clear_input
-keys C-k; text "xpdduio"; sleep 0.3
+keys C-k; text "xpdduo"; sleep 0.3
 has "입력 · NORMAL" || fail "본문에서 편집 키는 아무것도 하지 않는다 (INSERT로도 가지 않는다)"
 has "▌ 정리" || fail "본문 글은 그대로"
 pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, [[ 블록, } 블록 안 문단, j 화면 줄, yy(감긴 문단은 한 줄·목록 표시는 글·코드 막대는 빠짐), V j y, Y 원문, 편집 키 없음"
@@ -5114,7 +5115,7 @@ wait_for "세션을 연다" || fail "Space Tab Tab: 새 탭은 welcome"
 wait_tabs " 1  2" || fail "탭이 둘이면 buffer 줄 오른쪽에 탭 번호"
 in_win "첫 탭의 글" && fail "새 탭에는 앞 탭의 대화가 없다"
 has "welcome *$" || fail "새 탭에도 머리줄 (탭 아래 부품은 모든 탭에)"
-screen | sed -n 2p | grep -qE "^─{20,}" || fail "buffer 줄 아래 구분선: $(screen | sed -n 2p)"
+screen | sed -n 2p | grep -qE "^(▔){20,}" || fail "buffer 줄 아래 구분선은 칸 맨 위 줄 ▔: $(screen | sed -n 2p)"
 keys i; text "둘째 탭의 글"; keys Enter
 wait_for "❯ 둘째 탭의 글" || fail "둘째 탭의 첫 글은 그 탭의 새 세션"
 wait_for "$TE" || fail "둘째 탭의 턴"

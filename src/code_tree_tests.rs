@@ -291,24 +291,25 @@ fn tree_per_tab_and_t_opens_a_new_tab() {
     let first = top.lines().next().unwrap_or_default();
     assert!(first.trim_end().ends_with(" 1  2"), "buffer 줄 오른쪽에 탭 번호: {first:?}");
     let second = top.lines().nth(1).unwrap_or_default();
-    assert!(second.starts_with("──────────"), "buffer 줄 아래 구분선: {second:?}");
+    assert!(second.starts_with("▔▔▔▔▔▔▔▔▔▔"), "buffer 줄 아래 구분선은 칸 맨 위 줄: {second:?}");
     for name in ["BufferLineSel", "BufferLineTabSel"] {
-        let link: String = t.h.lua.load(format!("return porchr.hl.get('{name}').link")).eval().unwrap();
+        let (link, bold): (String, Option<bool>) = t.h.lua.load(format!("local h = porchr.hl.get('{name}') return h.link, h.bold")).eval().unwrap();
         assert_eq!(link, "WinBorder", "{name}: 포커스가 있는 입력창 테두리 색");
+        assert_ne!(bold, Some(true), "{name}: 굵게 없이 색으로만 가른다");
     }
     let link: String = t.h.lua.load("return porchr.hl.get('BufferLineSep').link").eval().unwrap();
     assert_eq!(link, "WinBorderNC", "구분선은 회색 (window 사이 줄과 같은 색)");
     // buffer 줄이 보이면 대화 칸 위 여백 없이 구분선 바로 아래부터 window
     let body = t.st.wins.rect(WinName::TRANSCRIPT).expect("대화 창");
     assert_eq!(body.y, 2, "buffer 줄 두 줄 바로 아래: {body:?}");
-    // buffer 사이 │ 바로 아래 구분선 칸은 ┴ (반 칸 틈 없이 잇는다)
-    let sep: String = t
-        .h
-        .lua
-        .load(r#"local s = "" for _, c in ipairs(require("porchr_code.bufferline").sep({ { " a " }, { "│", "BufferLineEdge" }, { " bb " } }, 10)) do s = s .. c[1] end return s"#)
-        .eval()
-        .unwrap();
-    assert_eq!(sep, "───┴──────");
+    // 구분선은 칸 맨 위 줄 ▔뿐 (buffer 사이 │ 아래도 ▔: │의 아래 끝과 칸 위 끝에서 만난다)
+    let sep: String = t.h.lua.load(r#"local s = "" for _, c in ipairs(require("porchr_code.bufferline").sep(10)) do s = s .. c[1] end return s"#).eval().unwrap();
+    assert_eq!(sep, "▔".repeat(10));
+    // 이름은 17글자까지, 넘으면 17글자 + … (한글도 한 글자)
+    let name = |n: &str| -> String { t.h.lua.load(format!(r#"return require("porchr_code.bufferline").name({n:?})"#)).eval().unwrap() };
+    assert_eq!(name("abcdefghijklmnopq"), "abcdefghijklmnopq", "17글자는 그대로");
+    assert_eq!(name("abcdefghijklmnopqr"), "abcdefghijklmnopq…");
+    assert_eq!(name("가나다라마바사아자차카타파하가나다라"), "가나다라마바사아자차카타파하가나다…", "한글도 한 글자로 센다");
     // 새 탭의 트리는 새 상태 (옵션의 보기 범위: 띄운 폴더 아래)
     t.press("<Space>e");
     assert_eq!(keys_of(&t.rows()), ["[/w/a]", "a2", "s"], "둘째 탭: 띄운 폴더 아래");
@@ -699,13 +700,13 @@ fn icons_mail_step_and_spinner() {
     let scr = t.frame();
     assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "{scr}");
     assert!(scr.contains("b2 ② 분석") && scr.contains("✉2"), "{scr}");
-    assert!(scr.contains("❯ ·  s") || scr.contains("❯   ·  s"), "도는 세션: 시험은 도는 글의 첫 칸에 멈춰 둔다\n{scr}");
+    assert!(scr.contains("❯ ⠋  s") || scr.contains("❯   ⠋  s"), "도는 세션: 시험은 도는 글의 첫 칸에 멈춰 둔다\n{scr}");
     let anim = {
         let p = t.st.panels.borrow();
         let w = p.win(WinName::TREE).unwrap();
         p.lines_of(w).iter().flat_map(|l| l.chunks.iter()).find_map(|c| c.anim.clone()).expect("도는 세션의 anim")
     };
-    assert_eq!((anim.ms, anim.frames.len(), anim.frames[4].as_str()), (120, 12, "✻  "), "엔진의 도는 아이콘과 같은 칸·시간");
+    assert_eq!((anim.ms, anim.frames.len(), anim.frames[4].as_str()), (80, 10, "⠼  "), "엔진의 도는 아이콘과 같은 칸·시간");
     crate::icons::use_test_nerd(true);
     t.press("q");
     t.press("<Space>e");
