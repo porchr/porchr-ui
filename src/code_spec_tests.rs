@@ -486,6 +486,43 @@ fn pinned_area_on_top_dims_other_agents_and_sends_only_differences() {
     assert!(!t.frame().contains("┌ 모델·effort "), "닫힌다");
 }
 
+/// 세션을 바꾼 뒤에도 모델 창 맨 위에 Pinned 영역, 에이전트 상태(로그인 안 됨)도 그대로 (porchr-ui#43: 전에는 세션을 바꾸면 둘 다 비어
+/// Claude 영역부터 보였다)
+#[test]
+fn pinned_and_agent_status_stay_after_a_session_switch() {
+    let mut st = with_pinned(idle(None));
+    st.sessions.set_all(vec![info("s", SessionState::Idle, 1, 1), info("t", SessionState::Idle, 2, 2)]);
+    let mut t = T::new(false, None, st);
+    t.w = 130;
+    t.run("session.spec");
+    assert!(t.frame().contains("│ Pinned "), "{}", t.frame());
+    t.press("<Esc>");
+    // 세션을 바꾼다 (app.rs attach와 같은 길). 새 세션의 모델 목록·지금 모델은 그 세션이 받은 것으로
+    let models = t.st.transcript.models.clone();
+    let next = t.st.sessions.get("t").unwrap().clone();
+    t.h.before_switch(&mut t.st);
+    t.st = t.st.for_session(&next);
+    let more = t.h.start(&mut t.st);
+    t.effects.extend(more);
+    t.frame();
+    t.st.transcript.models = models;
+    t.st.transcript.status.model = Some("claude-opus-5-5".into());
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("│ Pinned ") && scr.contains("  코딩용 "), "세션을 바꿔도 Pinned 영역: {scr}");
+    t.press("<Esc>");
+    // 에이전트 상태도 따라간다: 로그인 안 됨이면 바꾼 세션에서도 로그인 안내
+    t.st.agents.set_all(vec![agent(Some(true), Some(false))]);
+    let back = t.st.sessions.get("s").unwrap().clone();
+    t.h.before_switch(&mut t.st);
+    t.st = t.st.for_session(&back);
+    let more = t.h.start(&mut t.st);
+    t.effects.extend(more);
+    t.frame();
+    t.run("session.spec");
+    assert!(t.frame().contains("로그인하지 않았다"), "{}", t.frame());
+}
+
 /// 거르는 글은 Pinned 줄의 이름·값도 거르지만 (흐린 줄은 보이기만), 거르는 글이 바뀌면 커서는 맞은 첫 모델 줄 (없으면 Pinned가 아닌 첫 줄,
 /// 그것도 없으면 맨 위): 거르다 Enter로 Pinned 항목이 골라지지 않는다. 지울 것이 없는 BS·Ctrl+C도 같은 줄로. Pinned 이름과 같은 글이면 입력한
 /// 값 줄이 없다
