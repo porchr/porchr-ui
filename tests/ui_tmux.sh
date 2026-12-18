@@ -5682,7 +5682,7 @@ text "n"; wait_for "세션을 연다" || fail "n: welcome"
 wait_for "┌ 입력" || fail "n 뒤에는 입력창"
 keys i; text "첫 세션 .porchr/canvas/startdoc.md"; keys Enter
 wait_for "$TE" || fail "welcome의 첫 글로 새 세션"
-keys Escape; sleep 0.2
+keys Escape; keys C-k; sleep 0.2
 text "/startdoc"; keys Enter; sleep 0.2; text "gf"
 wait_for "되살릴 캔버스" || fail "gf: 캔버스를 오른쪽 window에"
 keys C-h; sleep 0.2
