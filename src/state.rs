@@ -1424,8 +1424,8 @@ impl UiState {
         // lead session window가 바뀌었으면 보기를 맞바꾸고, 닫힌 window의 보기는 버린다 (porchr#51)
         self.sync_lead();
         self.forget_views();
-        // 포커스가 있던 window가 없어졌거나(닫힘, 세션을 보이게 됨) 크게 보기로 숨었다: 탭의 지금 window로
-        let gone = (crate::splits::canvas_id(self.focus).is_some() || self.focus == WinName::TRANSCRIPT) && self.usable(self.focus) != self.focus;
+        // 포커스가 있던 window가 없어졌거나(닫힘, 세션을 보이게 됨, 시작 화면 자리에 캔버스를 열었다) 크게 보기로 숨었다: 탭의 지금 window로
+        let gone = (crate::splits::canvas_id(self.focus).is_some() || self.focus == WinName::TRANSCRIPT || self.focus == WinName::START) && self.usable(self.focus) != self.focus;
         if gone {
             let to = self.main_win();
             self.set_focus(to);
@@ -3218,6 +3218,13 @@ mod tests {
         s.focus = WinName::TRANSCRIPT;
         s.handle(Action::StartNew);
         assert!(s.live_notices(1)[0].contains("시작 화면이 아니다"), "{:?}", s.live_notices(1));
+        // 시작 화면 자리에 캔버스를 열면(세션은 그대로 없다) 포커스는 그 window로: 없어진 시작 화면 창에 남지 않는다
+        let mut c = UiState::new(String::new(), "/w".into(), None);
+        c.tab = crate::splits::Tab::start();
+        c.focus = WinName::START;
+        c.tab.show(1, crate::splits::Buf::Canvas("/w/.porchr/canvas/a.md".into()));
+        c.sync_body();
+        assert_eq!(c.focus, crate::splits::canvas_name(1));
     }
 
     #[test]
