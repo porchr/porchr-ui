@@ -3,7 +3,7 @@
 //! - **키보드 확장:** kitty 프로토콜을 쓸 수 있으면 그것(`DISAMBIGUATE_ESCAPE_CODES`)을 켠다. 못 쓰면(tmux 안, kitty가
 //!   없는 터미널) 아무것도 요청하지 않고 터미널·tmux가 보내는 옛 방식 키를 그대로 받는다. 옛 방식에는 한글 상태의
 //!   Ctrl+ㅜ, Shift+Enter, Ctrl+Enter, Ctrl+Tab, Ctrl+숫자가 없거나 다른 키와 같아서, 무엇이 오는지는 터미널과 tmux
-//!   설정에 달렸다 (README "tmux에서": Ghostty 1.4.0 + 기본값 tmux면 한글 상태 Ctrl+ㅜ도 Ctrl+N으로 온다).
+//!   설정에 달렸다 (docs/guide.ko.md "tmux에서": Ghostty 1.4.0 + 기본값 tmux면 한글 상태 Ctrl+ㅜ도 Ctrl+N으로 온다).
 //!   전에는 tmux 안에서 xterm modifyOtherKeys 1을 요청했다. 그러면 tmux(`extended-keys on`)가 `CSI 27;수식;코드~`로
 //!   보내는데 crossterm이 그 모양을 읽지 못해 고친 crossterm을 따로 두어야 했다. 고친 판 없이 crossterm 그대로 쓰려고 뺐다
 //! - **Ctrl+한글 자모 → 같은 자리의 영문 키:** 한글 입력 상태의 Ctrl+N을 kitty 프로토콜에서는 터미널이 `Ctrl+ㅜ`(자모 코드)로

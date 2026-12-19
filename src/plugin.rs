@@ -5207,7 +5207,7 @@ mod tests {
         press(&mut h, &mut st, "v");
         h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode normal>visual false VISUAL"]);
-        // INSERT Ctrl+o (명령 하나만 normal): once = true라 README 예는 입력기를 바꾸지 않는다
+        // INSERT Ctrl+o (명령 하나만 normal): once = true라 porchr-nvim 안내서의 예는 입력기를 바꾸지 않는다
         press(&mut h, &mut st, "<Esc>i");
         h.fire_ui(&mut st, TEST_SCREEN);
         ui_log(&h);

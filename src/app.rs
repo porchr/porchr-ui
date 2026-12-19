@@ -2381,7 +2381,7 @@ enum Attach {
 
 /// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다). `pane`은 porchr-ui가 도는 패인 (tmuxpane::own_pane:
 /// tmux 밖·물려받은 `TMUX_PANE`이면 부르지 않는다). 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 그 바인딩이 패인 표시
-/// `@pane-is-vim`을 봐야 한다 (tmuxpane.rs, README "tmux에서")
+/// `@pane-is-vim`을 봐야 한다 (tmuxpane.rs, docs/guide.ko.md "tmux에서")
 fn tmux_select_pane(pane: &str, dir: char) {
     // 한도를 둔다 (tmux가 답하지 않아도 UI 고리가 멈추지 않게)
     let _ = crate::tmuxpane::tmux_bounded(&["select-pane", "-t", pane, &format!("-{dir}")]);

@@ -12,7 +12,7 @@ use ratatui::layout::Rect;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-/// 창 이름. 지금 이름 넷(`input`·`transcript`·`permission`·`tree`)은 porchr-nvim·README·사용자 `init.lua`가 기대서 그대로다
+/// 창 이름. 지금 이름 넷(`input`·`transcript`·`permission`·`tree`)은 porchr-nvim·안내서·사용자 `init.lua`가 기대서 그대로다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WinName(&'static str);
 

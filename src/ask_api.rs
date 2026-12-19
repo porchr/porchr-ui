@@ -1,7 +1,7 @@
 //! 플러그인 API 3의 답 고르기: 기다리는 요청 읽기(`porchr.asks()`·`on_ui("asks")`), 맡기(`porchr.ask.claim`),
 //! 답(`porchr.ask.respond`·`porchr.ask.edit_report`)과 엔진이 지키는 것.
 //!
-//! - 답 창은 이름이 `permission`인 창 하나다 (porchr-nvim·README·사용자 `init.lua`가 기대는 이름). 화면 플러그인(porchr-code ask)이 그 이름의
+//! - 답 창은 이름이 `permission`인 창 하나다 (porchr-nvim·안내서·사용자 `init.lua`가 기대는 이름). 화면 플러그인(porchr-code ask)이 그 이름의
 //!   Lua 창을 열고 맨 앞 요청을 맡는다. **맨 앞 요청을 맡아 보이는 창이 없으면**(플러그인이 없다·오류·맡지 않았다·창이 닫힘·숨음·크기 0)
 //!   엔진이 최소판 답 고르기(ask.rs의 줄·키, view.rs)를 띄운다: 권한 요청이 안 보인 채 멈추지 않게. 지난 이벤트를 다시 받는 동안은 따지지 않는다
 //! - 엔진이 지키는 것: ① 답은 맡은 창에 **지금 보이는** 맨 앞 요청에만 ② 보이기 시작한 뒤 [`crate::ask::SETTLE`] 동안은 받지 않는다
