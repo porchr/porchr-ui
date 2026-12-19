@@ -9,7 +9,7 @@
 //!   안 나온다)은 백엔드가 기억한 화면(`shadow`)에서 다시 쓴다
 //! - **켜기:** `[ui] hyperlinks = "auto"(기본) | "always" | "never"`. auto는 Claude Code 2.1.327의 갈래를 따른다
 //!   (`supported`). 켜도 터미널이 OSC 8을 모르면 무시한다. tmux 안에서는 tmux 3.4 이상이 받아 두고, 바깥 터미널에
-//!   `hyperlinks` 기능이 있을 때만 넘긴다 (사용자 tmux.conf 한 줄, README "tmux에서")
+//!   `hyperlinks` 기능이 있을 때만 넘긴다 (사용자 tmux.conf 한 줄, docs/guide.ko.md "tmux에서")
 
 use ratatui::backend::{Backend, ClearType, WindowSize};
 use ratatui::buffer::Cell;

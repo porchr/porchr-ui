@@ -15,7 +15,7 @@
 #       자동완성(슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 글 가운데 스킬, 흐린 낱말·다음 질문 추천과 Tab, blink.cmp 키),
 #       세션 찾기(Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, Space sw, --seq, 내장 Ctrl+F)
 #       처음 실행 창(셋의 순서·Claude Code 경고·처음엔 고른 줄 없음, Esc는 기억하지 않음, 켤 때 만든 세션도 답을 씀, Space ap, porchr setup과 같은 답),
-#       사용자 init.lua(플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고), 한·중·일 입력기(porchr.on_ui와 README의 macism 예),
+#       사용자 init.lua(플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고), 한·중·일 입력기(porchr.on_ui와 porchr-nvim 안내서의 macism 예),
 #       설치(실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), NFD 한글(그릴 때만 완성형), 기본값 tmux(한글·줄바꿈 키·Esc·Shift+Enter·passthrough),
 #       /clear 새 세션(보던 화면이 옮겨 감, 앞뒤 이어짐 줄 Enter)
 #       세션 우편함 화면(session_spawn 블록의 sub 줄·Enter, 도는 sub 줄·Space as, 받은 글·끝 보고 줄 Enter, 트리 우편함 수, 잡아 둔 글 답 창)
@@ -745,18 +745,18 @@ has "Enter 보내기" || fail "기본 플러그인이 없으면 기본 키맵 �
 keys C-q; wait_for "\[ui 끝남\]"
 pass "고장 난 플러그인은 알리고 기본 키맵, --plugin <폴더>, 기본 플러그인이 없으면 내장 키맵"
 
-# --- 한·중·일 입력기: porchr-nvim README "CJK input methods"(README.ko.md "한·중·일 입력기")의 예를 그대로 init.lua에 넣는다.
+# --- 한·중·일 입력기: porchr-nvim docs/guide.md "CJK input methods"(docs/guide.ko.md "한·중·일 입력기")의 예를 그대로 init.lua에 넣는다.
 # 가짜 macism이 불린 것을 적는다: 켤 때(NORMAL), INSERT를 나갈 때, 답 창이 뜰 때. 지난 권한 요청으로는 부르지 않는다 ---
 mkdir -p "$TMP/fakebin"
 printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TMP/macism.log" > "$TMP/fakebin/macism"
 chmod +x "$TMP/fakebin/macism"
-# README는 영어(README.md)·한국어(README.ko.md) 둘이다: 영어 쪽 예를 돌리고, 두 예는 주석 말고 같아야 한다
+# 안내서는 영어(docs/guide.md)·한국어(docs/guide.ko.md) 둘이다: 영어 쪽 예를 돌리고, 두 예는 주석 말고 같아야 한다
 lua_block() { awk -v h="$1" 'index($0, h){f=1} f&&/^  ```lua$/{b=1;next} b&&/^  ```$/{exit} b{sub(/^  /,"");print}' "$2"; }
 code_only() { sed -e 's/[[:space:]]*--.*$//' -e '/^[[:space:]]*$/d' "$1"; }
-lua_block "**CJK input methods:**" "$NVIM/README.md" > "$TMP/init.lua"
-lua_block "**한·중·일 입력기:**" "$NVIM/README.ko.md" > "$TMP/init.ko.lua"
-[ -s "$TMP/init.ko.lua" ] && [ "$(code_only "$TMP/init.lua")" = "$(code_only "$TMP/init.ko.lua")" ] || fail "README.md와 README.ko.md의 macism 예는 주석 말고 같아야 한다"
-grep -q 'porchr.on_ui("mode"' "$TMP/init.lua" && grep -q 'porchr.on_ui("focus"' "$TMP/init.lua" || fail "porchr-nvim README의 macism 예를 꺼내야 한다: $(cat "$TMP/init.lua")"
+lua_block "**CJK input methods:**" "$NVIM/docs/guide.md" > "$TMP/init.lua"
+lua_block "**한·중·일 입력기:**" "$NVIM/docs/guide.ko.md" > "$TMP/init.ko.lua"
+[ -s "$TMP/init.ko.lua" ] && [ "$(code_only "$TMP/init.lua")" = "$(code_only "$TMP/init.ko.lua")" ] || fail "docs/guide.md와 docs/guide.ko.md의 macism 예는 주석 말고 같아야 한다"
+grep -q 'porchr.on_ui("mode"' "$TMP/init.lua" && grep -q 'porchr.on_ui("focus"' "$TMP/init.lua" || fail "porchr-nvim 안내서의 macism 예를 꺼내야 한다: $(cat "$TMP/init.lua")"
 macs() { if [ -f "$TMP/macism.log" ]; then wc -l < "$TMP/macism.log" | tr -d ' '; else echo 0; fi; }
 wait_macs() { for _ in $(seq 1 50); do [ "$(macs)" -ge "$1" ] && return 0; sleep 0.1; done; return 1; }
 "$BIN" stop > /dev/null
@@ -766,7 +766,7 @@ OLD_PATH="$PATH"; PATH="$TMP/fakebin:$PATH"
 ui "$SID_IME" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim"
 wait_macs 1 || fail "켤 때 NORMAL이면 영문으로 (on_ui mode, from = nil)"
-[ "$(head -1 "$TMP/macism.log")" = "com.apple.keylayout.ABC 0" ] || fail "README 예의 인자: $(head -1 "$TMP/macism.log")"
+[ "$(head -1 "$TMP/macism.log")" = "com.apple.keylayout.ABC 0" ] || fail "안내서 예의 인자: $(head -1 "$TMP/macism.log")"
 text "i"; wait_for "입력 · INSERT" || fail "INSERT"
 text "가나다"; settle
 [ "$(macs)" = 1 ] || fail "INSERT에 들어가거나 치는 동안은 부르지 않는다 ($(macs))"
@@ -775,7 +775,7 @@ wait_macs 2 || fail "INSERT를 나가면 영문으로"
 text "cc"; wait_for "입력 · INSERT" || fail "cc로 INSERT (줄 지우고)"
 keys C-o; wait_for "(INSERT)" || fail "INSERT Ctrl+o"
 text "0"; wait_for "입력 · INSERT" || fail "명령 하나 뒤 INSERT로"
-settle; [ "$(macs)" = 2 ] || fail "INSERT Ctrl+o의 명령 하나로는 바꾸지 않는다 (README 예의 once, $(macs))"
+settle; [ "$(macs)" = 2 ] || fail "INSERT Ctrl+o의 명령 하나로는 바꾸지 않는다 (안내서 예의 once, $(macs))"
 text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."
 MAC0="$(macs)"
 keys Enter
@@ -802,9 +802,9 @@ settle
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 PATH="$OLD_PATH"
 rm "$TMP/init.lua"
-pass "한·중·일 입력기: README의 macism 예가 켤 때·INSERT를 나갈 때(보내서 NORMAL이 될 때도)·답 창이 뜰 때 불리고, 지난 권한 요청으로는 불리지 않는다 ($(macs)번)"
+pass "한·중·일 입력기: 안내서의 macism 예가 켤 때·INSERT를 나갈 때(보내서 NORMAL이 될 때도)·답 창이 뜰 때 불리고, 지난 권한 요청으로는 불리지 않는다 ($(macs)번)"
 
-# --- 창 이동과 tmux 넘기기 (porchr-ui#35): 사용자 tmux 설정(README "tmux에서")이 패인 표시 @pane-is-vim을 본다 ---
+# --- 창 이동과 tmux 넘기기 (porchr-ui#35): 사용자 tmux 설정(안내서 "tmux에서")이 패인 표시 @pane-is-vim을 본다 ---
 # send-keys는 tmux 키 묶음을 거치지 않는다. 그래서 둘을 따로 본다: nvim식 조작(porchr-nvim)이면 porchr-ui 패인에 @pane-is-vim이 1이고
 # 끝나면 0인지 (normal 조작이면 두지 않는다), porchr-ui가 가장자리에서 tmux select-pane을 불러 옆 패인으로 넘기는지
 cat > "$TMP/tmux-nav.conf" <<'CONF'
@@ -829,7 +829,7 @@ mark() { "${TM[@]}" show-options -pqv -t "$1" @pane-is-vim; }
 UI_PANE="$("${TM[@]}" display -p -t ui:0.0 '#{pane_id}')"
 [ "$(mark "$UI_PANE")" = 1 ] || fail "nvim식 조작이면 porchr-ui 패인에 @pane-is-vim 1 ($(mark "$UI_PANE"))"
 [ -z "$(mark ui:0.1)" ] || fail "다른 패인에는 표시가 없다 ($(mark ui:0.1))"
-"${TM[@]}" list-keys -T root C-j | grep -qF "if-shell -F \"#{@pane-is-vim}\"" || fail "README의 tmux 줄이 읽혀야 한다: $("${TM[@]}" list-keys -T root C-j)"
+"${TM[@]}" list-keys -T root C-j | grep -qF "if-shell -F \"#{@pane-is-vim}\"" || fail "안내서의 tmux 줄이 읽혀야 한다: $("${TM[@]}" list-keys -T root C-j)"
 [ "$(active)" = 0 ] || fail "처음에는 porchr-ui 패인"
 keys i; text "안녕"; keys Enter; wait_for "$TE" || fail "턴이 끝나야 한다"
 keys Escape; keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창"
@@ -1523,7 +1523,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 pass "NFD 한글: 그릴 때만 완성형으로, tmux 화면 줄·커서가 NFC로 친 것과 같다"
 
 # --- 기본값 tmux: 설정 파일 없는 tmux 서버(-f /dev/null). 위 시험 대부분도 이 서버에서 돈다.
-# 사용자 tmux와 다른 기본값을 굳혀 둔다. 바뀌면 porchr-ui README "tmux에서" 줄도 고친다 ---
+# 사용자 tmux와 다른 기본값을 굳혀 둔다. 바뀌면 porchr-ui 안내서 "tmux에서" 줄도 고친다 ---
 ui "$SIDI" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim"
 TV="$("${TM[@]}" -V)"
@@ -1535,8 +1535,8 @@ text "가나다 한글"; wait_for "│가나다 한글" || fail "한글 글자�
 keys M-Enter; text "둘째"; keys C-j; text "셋째"
 wait_for "│셋째" || fail "Alt+Enter·Ctrl+J는 기본값 tmux에서도 줄바꿈"
 # 한글 상태 Ctrl 키: tmux가 C-ㅜ 키를 받으면(send-keys, extended-keys on으로 터미널에서 새 방식으로 받을 때도) 키보드 확장을 요청하지 않은
-# porchr-ui에는 Ctrl을 빼고 자모만 보낸다 → 글자로 들어간다 (README). 기본값 tmux에서 Ghostty가 옛 방식으로 보내는 ^N은 send-keys로 볼 수 없다
-keys C-ㅜ; wait_for "│셋째ㅜ" || fail "tmux가 받은 C-ㅜ 키는 맨 ㅜ로 온다 (README의 안내가 맞는지)"
+# porchr-ui에는 Ctrl을 빼고 자모만 보낸다 → 글자로 들어간다 (안내서). 기본값 tmux에서 Ghostty가 옛 방식으로 보내는 ^N은 send-keys로 볼 수 없다
+keys C-ㅜ; wait_for "│셋째ㅜ" || fail "tmux가 받은 C-ㅜ 키는 맨 ㅜ로 온다 (안내서의 안내가 맞는지)"
 keys BSpace; sleep 0.3; has "│셋째ㅜ" && fail "BS로 ㅜ를 지운다"
 has "│둘째" || fail "Alt+Enter 줄바꿈"
 has "❯ 가나다" && fail "줄바꿈 키로 보내면 안 된다"
@@ -1544,10 +1544,10 @@ T0="$(python3 -c 'import time; print(time.time())')"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
 ESC_MS="$(python3 -c "import time; print(int((time.time() - $T0) * 1000))")"
 # 문턱은 tmux 3.5 전 기본값(500ms)을 가려낼 만큼
-[ "$ESC_MS" -lt 400 ] || fail "Esc는 0.4초 안에 먹어야 한다 (${ESC_MS}ms, escape-time $ESC_TIME. README: 3.5 전 tmux면 escape-time 10)"
-# Shift+Enter: 키보드 확장을 요청하지 않은 porchr-ui에는 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (README에 적는다)
+[ "$ESC_MS" -lt 400 ] || fail "Esc는 0.4초 안에 먹어야 한다 (${ESC_MS}ms, escape-time $ESC_TIME. 안내서: 3.5 전 tmux면 escape-time 10)"
+# Shift+Enter: 키보드 확장을 요청하지 않은 porchr-ui에는 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (안내서에 적는다)
 keys S-Enter
-wait_for "❯ 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter로 온다 (README의 안내가 맞는지)"
+wait_for "❯ 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter로 온다 (안내서의 안내가 맞는지)"
 wait_count "$TE" 1 || fail "턴이 끝나야 한다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·tmux가 받은 C-ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
