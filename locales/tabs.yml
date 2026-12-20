@@ -9,3 +9,6 @@ tabs.no_tab:
 tabs.disconnected:
   en: "Not connected to the core: can't show that tab's session. Try again after reconnecting"
   ko: "코어와 연결이 끊겨 그 탭의 세션을 보이지 못한다. 다시 붙은 뒤에 다시 한다"
+tabs.agent_opened:
+  en: "The agent opened this in tab %{tab}: %{name}"
+  ko: "에이전트가 %{tab}번 탭에 열었다: %{name}"

@@ -15,6 +15,7 @@ mod ask;
 mod ask_api;
 mod block;
 mod body;
+mod agentui;
 mod bufwin;
 mod canvas;
 mod boxflow;
