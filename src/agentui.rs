@@ -20,6 +20,10 @@ impl UiState {
         if r.kind == UiRequestKind::Unknown {
             return UiAnswer::new(UiAnswerStatus::Unsupported);
         }
+        // 고리가 오래 막혔다가(코어의 다른 답을 기다렸다 등) 늦게 봤다: 에이전트는 이미 답이 없었다고 들었으니 그 뒤에 화면을 바꾸지 않는다
+        if r.expires_ts.is_some_and(|t| now_ms() > t) {
+            return UiAnswer::refused(UiRefusal::Expired);
+        }
         if !self.sees_session(&r.session_id) {
             return UiAnswer::new(UiAnswerStatus::NotShown);
         }
@@ -157,6 +161,10 @@ impl UiState {
         }
         self.forget_views();
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// 캔버스 이름: 캔버스 폴더 아래 경로에서 `.md`를 뺀 것 (코어가 알리는 이름과 같다). 폴더를 모르면 파일 이름

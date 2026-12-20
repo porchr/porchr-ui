@@ -1211,6 +1211,14 @@ impl App {
         }
     }
 
+    /// 에이전트의 화면 청에 답한다. 뒤에서 보낸다 (고리를 막지 않는다): 받지 못하면 코어는 시간 제한까지만 기다린다
+    pub fn respond_ui(&self, p: porchr_proto::UiRespondParams) {
+        let client = self.client.clone();
+        tokio::spawn(async move {
+            let _ = client.call(method::UI_RESPOND, p).await;
+        });
+    }
+
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
     /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
@@ -1667,13 +1675,7 @@ impl App {
             Effect::LoadUsage => self.load_usage().await,
             Effect::LeaveRemoved => self.leave_removed_notice().await,
             Effect::ReloadLists => self.reload_lists().await,
-            // 답은 뒤에서 보낸다 (고리를 막지 않는다). 받지 못하면 코어는 시간 제한까지만 기다린다
-            Effect::RespondUi(p) => {
-                let client = self.client.clone();
-                tokio::spawn(async move {
-                    let _ = client.call(method::UI_RESPOND, p).await;
-                });
-            }
+            Effect::RespondUi(p) => self.respond_ui(p),
             Effect::SwitchSession(id) => {
                 // 지우는 중인 세션으로는 가지 않는다 (곧 없어진다, porchr#25)
                 if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {

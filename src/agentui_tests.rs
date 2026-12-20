@@ -23,7 +23,7 @@ fn setup(dir: &TestDir) -> (UiState, PathBuf) {
 
 fn ask(st: &mut UiState, from: &str, open: Option<UiOpen>) -> UiAnswer {
     let kind = if open.is_some() { UiRequestKind::Open } else { UiRequestKind::View };
-    let a = st.ui_requested(&UiRequested { request_id: "u".into(), session_id: from.into(), kind, open });
+    let a = st.ui_requested(&UiRequested { request_id: "u".into(), session_id: from.into(), kind, open, expires_ts: None });
     // 그린다: lead·지금 세션을 맞추는 일이 그리기 앞에 돈다
     screen(st, 120, 30);
     a
@@ -59,10 +59,16 @@ fn only_a_ui_showing_the_session_follows() {
     assert_eq!(ask(&mut st, "s2", None).status, UiAnswerStatus::NotShown);
     assert_eq!(ask(&mut st, "s2", canvas(&p, UiPlace::Right)).status, UiAnswerStatus::NotShown);
     assert_eq!(st.tab.order(), vec![1]);
-    let later = UiRequested { request_id: "u".into(), session_id: "s1".into(), kind: UiRequestKind::Unknown, open: None };
+    let later = UiRequested { request_id: "u".into(), session_id: "s1".into(), kind: UiRequestKind::Unknown, open: None, expires_ts: None };
     assert_eq!(st.ui_requested(&later).status, UiAnswerStatus::Unsupported, "더 새 코어의 청");
     let bad = UiRequested { kind: UiRequestKind::Open, ..later };
     assert_eq!(st.ui_requested(&bad).reason, Some(UiRefusal::BadOpen));
+    // 코어가 기다리는 때가 지난 청은 따르지 않는다 (에이전트는 이미 답이 없었다고 들었다)
+    let late = UiRequested { open: canvas(&p, UiPlace::Right), expires_ts: Some(now_ms() - 1), ..bad.clone() };
+    assert_eq!(st.ui_requested(&late).reason, Some(UiRefusal::Expired));
+    assert_eq!(st.tab.order(), vec![1]);
+    let in_time = UiRequested { kind: UiRequestKind::View, expires_ts: Some(now_ms() + 60_000), ..bad };
+    assert_eq!(st.ui_requested(&in_time).status, Done);
     // 다른 window가 보이는 세션도 이 화면에 보인다 (sub를 옆에 띄워 두었다)
     ask(&mut st, "s1", session("s2", UiPlace::Right));
     assert_eq!(ask(&mut st, "s2", None).status, Done);

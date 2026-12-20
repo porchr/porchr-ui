@@ -70,14 +70,19 @@ impl UiState {
             self.warn(t!("flow_state.no_report_in_turn"));
             return;
         } else {
-            // 마지막 턴(턴을 연 마지막 블록 뒤)의 마지막 에이전트 글
+            // 마지막 턴(턴을 연 마지막 블록 뒤)의 마지막 에이전트 글: 작업 과정 밖의 글 (코어의 `porchr handoff --last`·`session_wait`와 같은 경계)
             let start = self.transcript.turn_starts().last().copied().unwrap_or(0);
-            match self.transcript.items[start..].iter().rev().find_map(|i| match i {
-                Item::Agent { text, .. } if !text.trim().is_empty() => Some(text.clone()),
-                _ => None,
-            }) {
-                Some(t) => (t, false),
-                None => {
+            let work = self.transcript.work_spans();
+            let texts: Vec<&str> = (start..self.transcript.items.len())
+                .filter(|i| !work.iter().any(|w| w.contains(i)))
+                .filter_map(|i| match &self.transcript.items[i] {
+                    Item::Agent { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            match texts.join("\n\n") {
+                t if !t.is_empty() => (t, false),
+                _ => {
                     self.warn(t!("flow_state.no_report_text"));
                     return;
                 }
