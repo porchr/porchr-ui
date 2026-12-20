@@ -142,6 +142,13 @@ trap cleanup EXIT
 screen() { "${TM[@]}" capture-pane -t ui -p 2>/dev/null || echo "(UI 없음)"; }
 fail() { echo "FAIL: $*"; echo "--- 화면"; screen; echo "--- core.log"; tail -5 "$TMP/state/logs/core.log" 2>/dev/null; exit 1; }
 pass() { echo "  ok  $*"; }
+# 글 $1이 든 첫 줄에 글자색이 있나. 줄 번호와 색을 **한 번 뜬 화면**에서 본다: 따로 뜨면 그사이 메뉴가 줄어 줄이 움직였을 때 다른 줄을 본다
+row_colored() {
+  local s n
+  s="$("${TM[@]}" capture-pane -t ui -p -e 2>/dev/null)" || return 1
+  n="$(sed $'s/\x1b\\[[0-9;:]*m//g; s/\x1b\\]8;[^\x1b]*\x1b\\\\//g' <<<"$s" | grep -n -- "$1" | head -1 | cut -d: -f1)" || return 1
+  [ -n "$n" ] && sed -n "${n}p" <<<"$s" | grep -qE $'\e''\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]'
+}
 # 따로 쓰는 상태 폴더에도 처음 실행 답을 둔다 (창이 뜨지 않게. 코어를 띄우는 porchr setup 대신 파일을 옮긴다:
 # 몇 구역은 코어가 띄울 때의 환경을 먼저 정한다)
 answered() { mkdir -p "$PORCHR_STATE_DIR"; cp "$TMP/state/setup.json" "$PORCHR_STATE_DIR/setup.json"; }
@@ -2966,7 +2973,7 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_D
 CN_ESC=$'\e'
 # 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나, 맨 아래 줄
 # (글 줄은 꾸밈 없는 화면에서 찾는다: 테두리와 제목 사이에 꾸밈 바이트가 끼어도)
-cn_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${CN_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+cn_colored() { row_colored "$1"; }
 last_row() { screen | tail -1; }
 # 읽는 동안의 알림은 버린다 (화면이 없다): 키로 낸다
 printf 'porchr.keymap.set("normal", "<C-x>", function() porchr.notify("시험 주의 알림", "warn") end)\n' > "$TMP/init.lua"
@@ -3040,7 +3047,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 PK_ESC=$'\e'
 # 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나 (글 줄은 꾸밈 없는 화면에서 찾는다)
-pk_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${PK_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+pk_colored() { row_colored "$1"; }
 SPK="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SPK" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
@@ -3095,7 +3102,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 LS_ESC=$'\e'
 # 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나
-ls_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${LS_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+ls_colored() { row_colored "$1"; }
 SUISEL="$UI_ROOT/fixtures/plugins/ui_select"
 SLS="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SLS" --plugin "'$NVIM'"
@@ -3139,7 +3146,7 @@ pass "목록 창: porchr-code pickers가 porchr.ui.select 위에 (테마 색), �
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 LS_ESC=$'\e'
-ls_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${LS_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+ls_colored() { row_colored "$1"; }
 SGS="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$SGS" "고르기 장면의 하마" --wait > /dev/null
 for _ in $(seq 1 50); do grep -q "하마" <<<"$("$BIN" search 하마 2>/dev/null)" && break; sleep 0.1; done
@@ -3180,7 +3187,7 @@ export PORCHR_STATE_DIR="$TMP/state-up6c2"; answered
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 FP_ESC=$'\e'
-fp_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${FP_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+fp_colored() { row_colored "$1"; }
 SFP="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SFP" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (폴더 고르기·이어받기·처음 실행)"
@@ -3302,7 +3309,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 KFIRST="porchr-ui를 어떤 조작으로 쓸까"
 UK_ESC=$'\e'
-uk_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${UK_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+uk_colored() { row_colored "$1"; }
 ui --cwd "'$SANDBOX'"
 wait_for "$KFIRST" || fail "처음 실행이면 조작 플러그인부터 묻는다"
 has "$FIRST" && fail "권한 모드는 조작을 고른 뒤에"
