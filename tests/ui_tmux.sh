@@ -55,6 +55,7 @@
 #       welcome·글 속 경로(porchr#46: 세션 없이 켜기·첫 글이 띄운 폴더에 새 세션·gf·canvas 안 상대 링크·<C-w>f·.md가 아니면 알림·마지막 세션 빼기와 마지막 window 닫기는 welcome)
 #       탭(porchr#46: 새 탭은 welcome·탭마다 지금 세션과 세션 트리·gt gT·buffer 줄 탭 번호·트리 t·Ctrl+T·<C-w>gf 새 탭·마지막 window를 닫으면 탭 닫기·다른 탭 닫기·normal Ctrl+X + { } 1~9 x)
 #       캔버스(porchr#47: 캔버스 밖 .md는 gf·고르기 창에 없음, 에이전트가 쓴 캔버스 알림 canvas_open notify·Space fc·split below·tab, 보이면 다시 그리기만)
+#       화면 도구(porchr#53: 에이전트가 ui_open으로 캔버스·다른 세션을 오른쪽·아래·새 탭에, ui_view, 포커스·지금 탭·보내는 세션은 그대로)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -141,6 +142,13 @@ trap cleanup EXIT
 screen() { "${TM[@]}" capture-pane -t ui -p 2>/dev/null || echo "(UI 없음)"; }
 fail() { echo "FAIL: $*"; echo "--- 화면"; screen; echo "--- core.log"; tail -5 "$TMP/state/logs/core.log" 2>/dev/null; exit 1; }
 pass() { echo "  ok  $*"; }
+# 글 $1이 든 첫 줄에 글자색이 있나. 줄 번호와 색을 **한 번 뜬 화면**에서 본다: 따로 뜨면 그사이 메뉴가 줄어 줄이 움직였을 때 다른 줄을 본다
+row_colored() {
+  local s n
+  s="$("${TM[@]}" capture-pane -t ui -p -e 2>/dev/null)" || return 1
+  n="$(sed $'s/\x1b\\[[0-9;:]*m//g; s/\x1b\\]8;[^\x1b]*\x1b\\\\//g' <<<"$s" | grep -n -- "$1" | head -1 | cut -d: -f1)" || return 1
+  [ -n "$n" ] && sed -n "${n}p" <<<"$s" | grep -qE $'\e''\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]'
+}
 # 따로 쓰는 상태 폴더에도 처음 실행 답을 둔다 (창이 뜨지 않게. 코어를 띄우는 porchr setup 대신 파일을 옮긴다:
 # 몇 구역은 코어가 띄울 때의 환경을 먼저 정한다)
 answered() { mkdir -p "$PORCHR_STATE_DIR"; cp "$TMP/state/setup.json" "$PORCHR_STATE_DIR/setup.json"; }
@@ -2965,7 +2973,7 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_D
 CN_ESC=$'\e'
 # 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나, 맨 아래 줄
 # (글 줄은 꾸밈 없는 화면에서 찾는다: 테두리와 제목 사이에 꾸밈 바이트가 끼어도)
-cn_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${CN_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+cn_colored() { row_colored "$1"; }
 last_row() { screen | tail -1; }
 # 읽는 동안의 알림은 버린다 (화면이 없다): 키로 낸다
 printf 'porchr.keymap.set("normal", "<C-x>", function() porchr.notify("시험 주의 알림", "warn") end)\n' > "$TMP/init.lua"
@@ -3039,7 +3047,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 PK_ESC=$'\e'
 # 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나 (글 줄은 꾸밈 없는 화면에서 찾는다)
-pk_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${PK_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+pk_colored() { row_colored "$1"; }
 SPK="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SPK" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
@@ -3094,7 +3102,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 LS_ESC=$'\e'
 # 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나
-ls_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${LS_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+ls_colored() { row_colored "$1"; }
 SUISEL="$UI_ROOT/fixtures/plugins/ui_select"
 SLS="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SLS" --plugin "'$NVIM'"
@@ -3138,7 +3146,7 @@ pass "목록 창: porchr-code pickers가 porchr.ui.select 위에 (테마 색), �
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 LS_ESC=$'\e'
-ls_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${LS_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+ls_colored() { row_colored "$1"; }
 SGS="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$SGS" "고르기 장면의 하마" --wait > /dev/null
 for _ in $(seq 1 50); do grep -q "하마" <<<"$("$BIN" search 하마 2>/dev/null)" && break; sleep 0.1; done
@@ -3179,7 +3187,7 @@ export PORCHR_STATE_DIR="$TMP/state-up6c2"; answered
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 FP_ESC=$'\e'
-fp_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${FP_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+fp_colored() { row_colored "$1"; }
 SFP="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SFP" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (폴더 고르기·이어받기·처음 실행)"
@@ -3301,7 +3309,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 KFIRST="porchr-ui를 어떤 조작으로 쓸까"
 UK_ESC=$'\e'
-uk_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${UK_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+uk_colored() { row_colored "$1"; }
 ui --cwd "'$SANDBOX'"
 wait_for "$KFIRST" || fail "처음 실행이면 조작 플러그인부터 묻는다"
 has "$FIRST" && fail "권한 모드는 조작을 고른 뒤에"
@@ -5412,6 +5420,56 @@ pass "캔버스 알림 tab: 맨 끝 새 탭에 두고 알린다, 지금 탭은 �
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (캔버스 tab)"
 rm "$TMP/init.lua"
 unset PORCHR_FAKE_SCRIPT_DIR
+"$BIN" stop > /dev/null
+
+# --- 에이전트가 화면을 다룬다 (porchr#53): 에이전트가 MCP 도구 ui_open으로 캔버스를 오른쪽에, 다른 세션을 아래에·새 탭에 열고 ui_view로 화면을
+#     읽는다. 포커스·지금 탭·입력창이 보내는 세션은 그대로다 (쓰던 글이 다른 세션으로 가지 않게). 이미 보이면 다시 열지 않는다 ---
+export PORCHR_SOCKET="$TMP/core-aui.sock" PORCHR_STATE_DIR="$TMP/state-aui"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/aui-script" PORCHR_FAKE_MCP_LOG="$TMP/aui-mcp.log"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR"; : > "$TMP/aui-mcp.log"
+AUD="$TMP/aui-d"; AUO="$TMP/aui-o"; mkdir -p "$AUD/.porchr/canvas/f-1" "$AUO"
+printf '# 계획\n\n- 첫 할 일\n' > "$AUD/.porchr/canvas/f-1/계획.md"
+printf '{"reply":"옆 세션의 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/aui-o.0.json"
+printf '{"reply":"탭 세션의 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/aui-o.g1.0.json"
+in_win() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
+AUB="$("$BIN" new --cwd "$AUO")"; "$BIN" prompt "$AUB" "옆 세션의 질문" --wait > /dev/null
+AUT="$("$BIN" new --cwd "$AUO")"; "$BIN" prompt "$AUT" "탭 세션의 질문" --wait > /dev/null
+AUM="$("$BIN" new --cwd "$AUD")"
+python3 -I - "$PORCHR_FAKE_SCRIPT_DIR" "$AUB" "$AUT" <<'PY'
+import json, os, sys
+out, beside, tab = sys.argv[1:4]
+o = lambda **a: {"name": "ui_open", "arguments": a}
+first = {"calls": [o(canvas="f-1/계획", where="right"), o(session_id=beside[:8], where="below"), {"name": "ui_view", "arguments": {}}], "reply": "둘을 띄웠다"}
+second = {"calls": [o(session_id=tab, where="tab"), o(canvas="f-1/계획", where="left"), o(session_id=tab, window=1), {"name": "ui_view", "arguments": {}}], "reply": "탭에도 열었다"}
+json.dump(first, open(os.path.join(out, "aui-d.0.json"), "w"), ensure_ascii=False)
+json.dump(second, open(os.path.join(out, "aui-d.1.json"), "w"), ensure_ascii=False)
+PY
+aui_log() { python3 -I -c 'import json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; rows=[r for r in rows if r.get("name")==sys.argv[2]]; print(json.dumps(rows[int(sys.argv[3])], ensure_ascii=False))' "$TMP/aui-mcp.log" "$1" "$2"; }
+ui "$AUM" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (화면 도구)"
+keys i; text "계획과 옆 세션을 띄워 줘"; keys Enter
+wait_for "첫 할 일" || fail "ui_open: 캔버스를 연다: $(cat "$TMP/aui-mcp.log")"
+wait_for "옆 세션의 답" || fail "ui_open: 다른 세션의 대화를 연다 (그 세션을 구독해 글이 온다)"
+wait_for "둘을 띄웠다" || fail "그 턴이 끝난다 (화면 도구)"
+at "첫 할 일"; [ "$MX" -gt 40 ] || fail "where = right: 대화 오른쪽에 (칸 $MX)"
+at "옆 세션의 답"; [ "$MX" -lt 40 ] && [ "$MY" -gt "$(line_of '❯ 계획과 옆 세션을')" ] || fail "where = below: 부른 세션의 window 아래 (칸 $MX 줄 $MY)"
+aui_log ui_view 0 | grep -q '(1 / 3) | 2' || fail "ui_view: window의 배치: $(aui_log ui_view 0)"
+aui_log ui_view 0 | grep -q "window 1: session $AUM .*(the user's current window)" || fail "ui_view: 지금 window는 그대로: $(aui_log ui_view 0)"
+# 포커스는 입력창, 보내는 곳은 부른 세션 그대로
+keys i; text "탭에도 열어 줘"; wait_for "│탭에도 열어 줘" || fail "포커스는 입력창 그대로 (i로 친 글이 입력창에)"
+keys Enter
+wait_for "에이전트가 2번 탭에 열었다" || fail "where = tab: 보이지 않는 곳에 열면 알린다: $(cat "$TMP/aui-mcp.log")"
+wait_for "탭에도 열었다" || fail "보낸 글은 부른 세션으로 간다"
+[ "$(aui_log ui_view 1 | grep -o 'canvas f-1/계획' | wc -l | tr -d ' ')" = 1 ] || fail "이미 보이는 캔버스는 다시 열지 않는다: $(aui_log ui_view 1)"
+aui_log ui_open 3 | grep -q 'Already open' || fail "이미 보이면 그 window를 답한다: $(aui_log ui_open 3)"
+aui_log ui_open 4 | grep -q "Not opened: that window is the user's current window" || fail "지금 window는 바꾸지 않는다 (도구 오류): $(aui_log ui_open 4)"
+screen | sed -n 1p | grep -qE " 1  2 *$" || fail "탭이 둘: $(screen | sed -n 1p)"
+in_win "탭 세션의 답" && fail "그 탭으로 가지 않는다"
+pass "화면 도구: 에이전트가 캔버스를 오른쪽에·다른 세션을 아래에·새 탭에 연다, 포커스·지금 탭·보내는 세션은 그대로, 이미 보이면 다시 열지 않는다"
+keys Escape; text "gt"; wait_for "탭 세션의 답" || fail "gt로 그 탭에 가면 그 세션"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (화면 도구)"
+unset PORCHR_FAKE_SCRIPT_DIR PORCHR_FAKE_MCP_LOG
 "$BIN" stop > /dev/null
 
 # --- 긴 세션을 지정해 띄우기 (porchr-ui#28): 이벤트가 1024개 넘는 세션을 지정해 띄워도 뜬다. 전에는 켤 때 구독한 세션의 지난 이벤트가

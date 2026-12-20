@@ -542,6 +542,30 @@ impl Tab {
         out
     }
 
+    /// lead를 지금 것으로 굳힌다 (마지막으로 포커스가 있던 대화 자리 window가 없어져 나무 차례로 정해진 lead): 그 앞에 다른 세션의 window를
+    /// 끼워 넣어도 입력창이 보내는 세션이 바뀌지 않게 (에이전트의 청, porchr#53)
+    pub fn pin_lead(&mut self) {
+        if let Some(id) = self.lead() {
+            self.lead = id;
+        }
+    }
+
+    /// window `id`가 `b`를 보인다 ([`Tab::show`]와 달리 lead·탭의 지금 세션·지금 window는 그대로: 에이전트의 청, porchr#53). lead에는 부르지
+    /// 않는다. 크게 보던 window가 따로 있으면 크게 보기를 그만둔다 (바뀐 것이 보이게)
+    pub fn put(&mut self, id: u32, b: Buf) {
+        self.list_add(&b);
+        if self.zoom.is_some_and(|z| z != id) {
+            self.zoom = None;
+        }
+        let Some(w) = self.win_mut(id).filter(|w| w.buf != b) else { return };
+        let old = std::mem::replace(&mut w.buf, b);
+        w.alt_wiped = false;
+        if !old.unlisted() {
+            w.hist.retain(|x| *x != old);
+            w.hist.push(old);
+        }
+    }
+
     /// 다른 곳에서 세션을 바꿨다 (세션 고르기 창·트리·답 대기 세션으로 가기 …): lead(마지막으로 포커스가 있던 session window·welcome
     /// window)가 그 세션으로, 없으면 지금 window가 (porchr#52: 다른 window는 그대로)
     pub fn show_session(&mut self, s: &str) -> Outcome {

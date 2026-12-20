@@ -219,7 +219,7 @@ impl crate::state::UiState {
     }
 
     /// 이 porchr-ui가 그 세션을 보나: 지금 탭의 세션이거나 지금 탭의 window가 보인다 (크게 보기로 가려진 window도)
-    fn sees_session(&self, sid: &str) -> bool {
+    pub(crate) fn sees_session(&self, sid: &str) -> bool {
         self.session_id == sid || self.tab.order().iter().any(|id| self.tab.win(*id).is_some_and(|w| w.buf.session() == Some(sid)))
     }
 

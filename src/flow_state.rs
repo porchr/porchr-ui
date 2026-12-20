@@ -70,14 +70,27 @@ impl UiState {
             self.warn(t!("flow_state.no_report_in_turn"));
             return;
         } else {
-            // 마지막 턴(턴을 연 마지막 블록 뒤)의 마지막 에이전트 글
-            let start = self.transcript.turn_starts().last().copied().unwrap_or(0);
-            match self.transcript.items[start..].iter().rev().find_map(|i| match i {
-                Item::Agent { text, .. } if !text.trim().is_empty() => Some(text.clone()),
-                _ => None,
-            }) {
-                Some(t) => (t, false),
-                None => {
+            // 마지막 턴의 마지막 에이전트 글: 작업 과정 밖의 글 (코어의 `porchr handoff --last`·`session_wait`와 같은 경계). 턴은 턴 끝 줄로
+            // 나눈다: 백그라운드 작업 알림으로 에이전트가 스스로 연 턴은 여는 글이 없다
+            let items = &self.transcript.items;
+            let ends: Vec<usize> = (0..items.len()).filter(|&i| matches!(items[i], Item::TurnEnd { .. })).collect();
+            let after = ends.last().map_or(0, |e| e + 1);
+            let open_text = (after..items.len()).any(|i| matches!(items[i], Item::Agent { .. }));
+            let turn = match ends.len() {
+                n if n > 0 && !open_text => (if n > 1 { ends[n - 2] + 1 } else { 0 })..ends[n - 1],
+                _ => after..items.len(),
+            };
+            let work = self.transcript.work_spans();
+            let texts: Vec<&str> = turn
+                .filter(|i| !work.iter().any(|w| w.contains(i)))
+                .filter_map(|i| match &items[i] {
+                    Item::Agent { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            match texts.join("\n\n") {
+                t if !t.is_empty() => (t, false),
+                _ => {
                     self.warn(t!("flow_state.no_report_text"));
                     return;
                 }
@@ -206,6 +219,34 @@ pub mod tests {
         s.flow_handoff_confirm();
         let c = s.confirm.take().expect("턴 중에도 입력창의 글이면 넘긴다");
         assert!(c.lines.iter().any(|l| l.contains("그 턴이 끝나면")), "{:?}", c.lines);
+    }
+
+    /// 보고는 마지막 턴의 것만: 에이전트가 스스로 연 턴(백그라운드 작업 알림)은 앞 턴의 답을 붙이지 않고, 도구로 끝난 턴은 중간 글을 쓰지 않는다
+    #[test]
+    fn the_report_is_the_last_message_of_the_last_turn_only() {
+        use crate::model::tests::raw;
+        use porchr_proto::EventBody;
+        let body = |kind: &str, payload: serde_json::Value| serde_json::from_value::<EventBody>(serde_json::json!({"kind": kind, "payload": payload})).unwrap();
+        let agent = |t: &str, id: &str| body("agent_message_chunk", serde_json::json!({"content": {"type": "text", "text": t}, "messageId": id}));
+        let end = || body("turn_ended", serde_json::json!({"stopReason": "end_turn", "isError": false}));
+        let mut s = UiState::new("s1".into(), "/w".into(), None);
+        s.sessions.set_all(vec![info("s1", SessionState::Idle, 1, 1)]);
+        let user = body("user_message_chunk", serde_json::json!({"content": {"type": "text", "text": "해 줘"}}));
+        let done = body("agent_output", serde_json::json!({"kind": "task_notification", "source": "system/task_notification", "text": "작업 끝", "raw": {}}));
+        let tool = body("tool_call", serde_json::json!({"toolCallId": "t1", "title": "Bash"}));
+        let mut seq = 0;
+        let mut feed = |s: &mut UiState, evs: Vec<EventBody>| {
+            for e in evs {
+                seq += 1;
+                s.apply_event(&raw(seq, e));
+            }
+        };
+        feed(&mut s, vec![user, agent("답 A", "m1"), end(), done, agent("답 B", "m2"), end()]);
+        s.flow_handoff_confirm();
+        assert_eq!(s.confirm.take().expect("확인 창").yes, vec![Effect::FlowHandoff { report: "답 B".into(), from_input: false }]);
+        feed(&mut s, vec![agent("찾아보겠다", "m3"), tool, end()]);
+        s.flow_handoff_confirm();
+        assert!(s.confirm.is_none(), "도구로 끝난 턴에는 마지막 글이 없다 (앞 턴의 답도 아니다)");
     }
 
     /// 코어가 받지 않을 넘기기는 확인 창 없이 알린다

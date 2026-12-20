@@ -1211,6 +1211,14 @@ impl App {
         }
     }
 
+    /// 에이전트의 화면 청에 답한다. 뒤에서 보낸다 (고리를 막지 않는다): 받지 못하면 코어는 시간 제한까지만 기다린다
+    pub fn respond_ui(&self, p: porchr_proto::UiRespondParams) {
+        let client = self.client.clone();
+        tokio::spawn(async move {
+            let _ = client.call(method::UI_RESPOND, p).await;
+        });
+    }
+
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
     /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
@@ -1221,6 +1229,16 @@ impl App {
                 return self.state.canvas_written(&c).into_iter().collect();
             }
             return vec![];
+        }
+        // 에이전트가 화면에 청했다 (porchr-ui 연결에만 온다): 따르지 않을 때도 답한다 (코어가 모든 porchr-ui의 답을 기다린다)
+        if n.method == notify::UI_REQUESTED {
+            let request_id = n.params.get("requestId").and_then(serde_json::Value::as_str).map(String::from);
+            let answer = match serde_json::from_value::<porchr_proto::UiRequested>(n.params) {
+                Ok(r) => self.state.ui_requested(&r),
+                // 모양을 모르는 청 (더 새 코어)
+                Err(_) => porchr_proto::UiAnswer::new(porchr_proto::UiAnswerStatus::Unsupported),
+            };
+            return request_id.map(|request_id| Effect::RespondUi(porchr_proto::UiRespondParams { request_id, answer })).into_iter().collect();
         }
         if n.method == notify::SETUP_CHANGED {
             // 다른 곳(다른 UI, porchr setup)에서 답했다. 켤 때 뜬 창이면 닫는다
@@ -1657,6 +1675,7 @@ impl App {
             Effect::LoadUsage => self.load_usage().await,
             Effect::LeaveRemoved => self.leave_removed_notice().await,
             Effect::ReloadLists => self.reload_lists().await,
+            Effect::RespondUi(p) => self.respond_ui(p),
             Effect::SwitchSession(id) => {
                 // 지우는 중인 세션으로는 가지 않는다 (곧 없어진다, porchr#25)
                 if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {

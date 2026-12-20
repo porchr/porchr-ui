@@ -15,6 +15,7 @@ mod ask;
 mod ask_api;
 mod block;
 mod body;
+mod agentui;
 mod bufwin;
 mod canvas;
 mod boxflow;
@@ -1138,7 +1139,15 @@ async fn wait_with_notes<T>(
         tokio::select! {
             v = &mut fut => return v,
             n = recv_or_wait(notes) => match n {
-                Some(n) => later.extend(app.on_notification(n)),
+                Some(n) => {
+                    for e in app.on_notification(n) {
+                        match e {
+                            // 에이전트의 화면 청의 답은 미루지 않는다: 코어가 3초만 기다린다 (화면은 이미 바꿨다)
+                            Effect::RespondUi(p) => app.respond_ui(p),
+                            e => later.push(e),
+                        }
+                    }
+                }
                 None => {
                     *notes = None;
                     app.state.connected = false;
@@ -1343,6 +1352,28 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Args, clap::Error> {
         Args::try_parse_from(std::iter::once("porchr-ui").chain(args.iter().copied()))
+    }
+
+    /// 화면을 에디터·로그인에 넘긴 동안에도 에이전트의 화면 청에는 바로 답한다 (코어는 3초만 기다린다). 다른 일은 돌아온 뒤로 미룬다
+    #[tokio::test(flavor = "multi_thread")]
+    async fn screen_requests_are_answered_while_another_program_has_the_screen() {
+        use porchr_proto::rpc::notify;
+        let dir = crate::testdir::TestDir::new("ui-respond-in-editor");
+        let (mut app, seen) = crate::quit::tests::fake_core(&dir, |_, _| serde_json::json!({ "result": {} }));
+        app.state = state::UiState::new("s1".into(), "/".into(), None);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let note = |method: &str, params| Notification { jsonrpc: "2.0".into(), method: method.into(), params };
+        tx.send(note(notify::CHANGES_MISSED, serde_json::json!({ "missed": 1 }))).unwrap();
+        tx.send(note(notify::UI_REQUESTED, serde_json::json!({ "requestId": "u1", "sessionId": "s1", "kind": "view" }))).unwrap();
+        // "에디터"는 답이 간 것을 본 뒤에야 끝난다
+        let editor = async {
+            while !seen.lock().unwrap().iter().any(|m| m == "ui.respond") {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        let (mut notes, mut later) = (Some(rx), vec![]);
+        tokio::time::timeout(std::time::Duration::from_secs(5), wait_with_notes(editor, &mut app, &mut notes, &mut later)).await.expect("에디터가 끝나기 전에 답한다");
+        assert_eq!(later, vec![Effect::ReloadLists]);
     }
 
     #[test]
