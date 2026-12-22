@@ -1742,7 +1742,7 @@ impl App {
                 }
             }
             Effect::FlowHandoff { report, from_input } => {
-                let params = FlowHandoffParams { session_id: sid, report, next_step: None, step: None, agent: false, launch_id: None };
+                let params = FlowHandoffParams { session_id: sid, report, next_step: None, step: None, next_model: None, next_effort: None, agent: false, launch_id: None };
                 match self.client.call_as::<_, FlowHandoffResult>(method::FLOW_HANDOFF, params).await {
                     Ok(r) => {
                         // 입력창의 글이 보고가 됐다 (보고 파일과 다음 단계의 첫 글에 남는다)
