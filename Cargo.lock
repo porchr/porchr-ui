@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "porchr-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "porchr-proto",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "porchr-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "schemars",
  "serde",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "porchr-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
