@@ -62,7 +62,7 @@ jobs:
           workspaces: porchr-ui
 
       - name: 단위 시험
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: clippy (보이기만)
         if: ${{ !cancelled() }}
