@@ -23,7 +23,8 @@ jobs:
     name: unit tests
     # fork 안에서는 돌지 않는다: 옆 저장소를 같은 주인에게서 받는다 (fork가 보낸 pull request는 여기서 돈다)
     if: ${{ github.repository_owner == 'porchr' }}
-    runs-on: macos-15
+    # arm64 러너(macos-15)는 자주 모자라 15분을 기다리다 시험 없이 실패한다
+    runs-on: macos-15-intel
     timeout-minutes: 30
     defaults:
       run:
