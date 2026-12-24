@@ -6750,6 +6750,8 @@ error('x')
         for ev in fixture("permission").into_iter().take_while(|e| e.seq <= 11) {
             st.apply_event(&ev);
         }
+        // 턴의 경과 초도 상태다: 도는 사이 초가 넘어가면 한 번 더 알린다. 앞날에 시작한 것으로 두어 0초에 멈춘다
+        st.transcript.status.turn_started = Some(u64::MAX);
         let _ = h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!((g(&h, "ST"), g(&h, "US"), g(&h, "SE")), (2, 2, 1), "상태·사용량이 바뀌면");
         h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
