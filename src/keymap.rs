@@ -277,6 +277,8 @@ const SCREEN_ACTIONS: &[&str] = &[
     "buffer.pick",
     // 최근 세션 고르기 창 (porchr#79 시작 화면 `r`): 최근 활동 순, 맨 위가 직전 세션
     "session.recent",
+    // 휴지통 창: 지운 세션 되살리기·영구히 지우기 (읽기·동작은 trash_api.rs)
+    "trash.view",
 ];
 
 /// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`)

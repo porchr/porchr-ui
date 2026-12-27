@@ -84,6 +84,7 @@ mod testdir;
 #[cfg(test)]
 mod long_session;
 mod transcript_api;
+mod trash_api;
 mod tracked;
 mod tmuxpane;
 mod state;

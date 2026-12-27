@@ -104,13 +104,13 @@ fn ctrl_o_transcript_and_the_ctrl_x_group() {
     assert!(t.notices().iter().any(|m| m.contains("아직 에이전트가 쓴 캔버스가 없다")), "Ctrl+X E 쓴 캔버스 열기: {:?}", t.notices());
     assert_eq!(t.press("<C-x><C-c>"), vec![Effect::Quit], "Ctrl+X Ctrl+C 나가기");
     t.press("<C-x>");
-    t.press("z");
-    assert_eq!(t.st.input.text(), "z", "묶음에 없는 키는 글자 그대로");
+    t.press("m");
+    assert_eq!(t.st.input.text(), "m", "묶음에 없는 키는 글자 그대로");
     t.press("<C-x>ㄴ");
     assert!(t.st.panels.borrow().win(WinName::intern("session_pick")).is_some(), "한글 상태 Ctrl+X ㄴ = Ctrl+X s");
     t.press("<Esc>");
     t.press("<C-x>ㅡ");
-    assert_eq!(t.st.input.text(), "zㅡ", "묶음에 없으면 그 키는 혼자 다시 (입력창에서는 한글 그대로)");
+    assert_eq!(t.st.input.text(), "mㅡ", "묶음에 없으면 그 키는 혼자 다시 (입력창에서는 한글 그대로)");
 }
 
 /// 작업 과정(porchr#62)은 normal 조작에서도 같은 블록 키: 대화 창 ←(block.close)는 이미 접힌 블록이면 그 작업 과정을 한 줄로 접고, 그 줄의
