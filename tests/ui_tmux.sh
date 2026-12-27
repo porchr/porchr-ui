@@ -1500,7 +1500,9 @@ has "┌ 세션 찾기" && fail "창이 닫힌다 (서브에이전트)"
 pass "세션 찾기: 서브에이전트 안쪽은 부모 블록을 펴고 그 말 위로"
 # Space sw: 커서 낱말로 연다 (대화 창에서 /로 낱말 위에 둔다). Space bb로 SA에 돌아가 그 대화 창에서 (세션 찾기의 Enter로 대화 창에 있다)
 keys Space; text "bb"; wait_session "$SA" || fail "Space bb로 SA에"
-text "/첫"; keys Enter; sleep 0.2
+# 머리줄의 이름이 대화보다 먼저 바뀔 수 있다: 대화가 그려진 뒤에 찾는다
+wait_for "❯ 코끼리 첫 질문" || fail "SA의 대화"
+text "/첫"; keys Enter; wait_for "/첫 .*\[1/1\]" || fail "/로 찾는다"
 keys Space; text "sw"; wait_for "찾기 › 첫" || fail "Space sw는 커서 낱말로 연다"
 wait_for "질문 *코끼리 첫 질문" || fail "Space sw로 연 창도 바로 찾는다"
 keys Escape; sleep 0.2
