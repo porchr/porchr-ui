@@ -15,9 +15,6 @@ trash.empty_title:
 trash.empty_line:
   en: "all %{n} session(s) in the trash (%{size})"
   ko: "휴지통의 세션 %{n}개 모두 (%{size})"
-trash.empty_line_unknown:
-  en: "every session in the trash"
-  ko: "휴지통의 세션 모두"
 trash.delete_note:
   en: "This can't be undone. It deletes porchr's records only: the agent CLI's own conversation records stay"
   ko: "되돌릴 수 없다. porchr의 기록만 지운다: 에이전트 CLI 자신의 대화 기록은 그대로다"

@@ -3495,7 +3495,12 @@ impl PluginHost {
             }
             ("session.fork", Some(_)) => Ok(vec![Effect::ForkSession { session_id: s("id"), then_prompt: None }]),
             ("session.close_agent", Some(_)) => Ok(st.close_agent(&s("id")).into_iter().collect()),
-            ("trash.restore" | "trash.empty", Some(a)) => st.trash_action(name, a, cb.take()),
+            ("trash.restore" | "trash.empty", Some(a)) => {
+                let effects = st.trash_action(name, a, *cb)?;
+                // 콜백은 그 일이나 확인 창이 갖는다 (인자가 틀렸으면 위에서 오류로 끝나 여기서 부른다)
+                cb.take();
+                Ok(effects)
+            }
             ("session.order.move", Some(_)) => Ok(vec![Effect::ReorderSession { session_id: s("id"), with: s("with") }]),
             // 세션 찾기에서 고른 결과로 (fetch("search")가 준 hit 그대로)
             ("search.go", Some(a)) => {

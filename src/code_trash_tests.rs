@@ -51,7 +51,7 @@ fn answer_list(t: &mut T, effects: &[Effect], r: TrashListResult) {
 
 /// 코어가 그 일을 했다 (app.rs `Background::TrashDone`처럼): 콜백이 쌓은 일
 fn done(t: &mut T, job: &Job, cb: Option<u64>, result: Result<Done, String>) -> Vec<Effect> {
-    let (ok, v) = t.st.trash_done(job, result);
+    let (ok, v) = t.st.trash_done(job, cb, result).expect("콜백 값");
     let more = t.h.callback(cb.expect("콜백"), ok, Some(v), &mut t.st);
     t.frame();
     more
@@ -129,17 +129,42 @@ fn ctrl_e_asks_then_deletes_one() {
     assert_eq!(list_window(&t.h).unwrap().1[0][3], "bbbb2222 (sub)");
 }
 
-/// 맨 아래 줄: 모두 비우기. 되살리기 키는 그 줄에서 아무것도 하지 않는다
+/// 맨 아래 줄의 Enter: 휴지통을 새로 읽고 확인 창으로 모두 비우기. 되살리기·하나 지우기 키는 그 줄에서 아무것도 하지 않는다
 #[test]
 fn the_last_row_empties_everything() {
     let mut t = open();
-    assert!(t.press("<Up><Down><Down><C-r>").is_empty());
+    assert!(t.press("<Up><Down><Down><C-r><C-e>").is_empty());
     assert!(t.st.confirm.is_none());
-    assert!(t.press("<CR>").is_empty());
+    let (job, cb) = one_job(t.press("<CR>"));
+    assert_eq!(job, Job::AskAll);
+    assert_eq!(t.st.trash_done(&job, cb, Ok(Done::Listed(trash()))), None);
     let scr = t.frame();
     assert!(scr.contains(" 휴지통 비우기 ") && scr.contains("· 휴지통의 세션 2개 모두 (4.0 MB)"), "{scr}");
     let (job, _) = one_job(t.press("<CR>"));
-    assert_eq!(job, Job::DeleteAll);
+    assert_eq!(job, Job::DeleteAll { entries: vec!["aaaa1111".into(), "bbbb2222".into()] });
+}
+
+/// 맨 끝 세션을 지우면 커서는 그 앞 세션으로 간다 (비우기 줄이 아니라: 같은 키를 또 눌러 모두 지우지 않게)
+#[test]
+fn deleting_the_last_session_does_not_land_on_the_empty_row() {
+    let mut t = open();
+    t.press("<Down><C-e>");
+    let (job, cb) = one_job(t.press("<CR>"));
+    assert_eq!(job, Job::Delete { entry: "bbbb2222".into(), label: "bbbb2222".into() });
+    let more = done(&mut t, &job, cb, Ok(Done::Emptied(TrashEmptyResult { removed: vec!["bbbb2222".into()], bytes: 1, failed: vec![] })));
+    answer_list(&mut t, &more, TrashListResult { entries: vec![trash().entries.remove(0)], total_bytes: 2 * 1024 * 1024 });
+    t.press("<C-e>");
+    assert_eq!(t.st.confirm.as_ref().map(|c| c.lines[0].as_str()), Some("· 첫 세션 (2.0 MB)"));
+}
+
+/// 코어와 끊긴 동안 건 일은 하지 않았다고 답이 온다 (app.rs): 다시 붙은 뒤 창이 그대로 듣는다
+#[test]
+fn a_refused_action_frees_the_window() {
+    let mut t = open();
+    let (_, cb) = one_job(t.press("<C-r>"));
+    let more = t.h.callback(cb.unwrap(), false, Some(serde_json::json!("끊겼다")), &mut t.st);
+    answer_list(&mut t, &more, trash());
+    assert!(matches!(one_job(t.press("<C-r>")).0, Job::Restore { .. }));
 }
 
 /// 창을 닫은 뒤에 온 답은 화면을 옮기지 않는다 (되살리기는 끝났다). 다시 연 창에 앞 창의 목록이 들어가지도 않는다

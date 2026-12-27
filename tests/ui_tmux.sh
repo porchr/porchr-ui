@@ -6005,7 +6005,8 @@ keys Space; text "ft"; wait_for "┌ 휴지통 (1개" || fail "다시 열면 하
 keys End; wait_for "❯ .*휴지통 비우기" || fail "End로 맨 아래 비우기 줄"
 keys Enter; wait_for "┌ 휴지통 비우기 " || fail "비우기도 확인 창"
 has "· 휴지통의 세션 1개 모두 (" || fail "확인 창에 수와 크기"
-text "y"; wait_for "휴지통이 비어 있다" || fail "비우면 빈 창"
+# 휴지통을 새로 읽고 뜬 확인 창이라 보인 뒤 0.3초 동안 예를 받지 않는다
+sleep 0.5; text "y"; wait_for "휴지통이 비어 있다" || fail "비우면 빈 창"
 [ -z "$(ls -A "$PORCHR_STATE_DIR/trash")" ] || fail "휴지통을 비웠다: $(ls "$PORCHR_STATE_DIR/trash")"
 keys Escape; wait_for_gone "┌ 휴지통" || fail "Esc로 닫는다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (휴지통)"

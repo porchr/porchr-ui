@@ -7,7 +7,8 @@
 //! - 동작 `trash.restore{ entry }`: 그 세션을 목록으로 되살린다. 콜백 값 `{ session_id, promoted_from }` (`promoted_from`: 부모가 목록에 없어
 //!   main으로 올렸으면 그 앞 부모). 화면을 옮기는 일은 플러그인이 한다
 //! - 동작 `trash.empty{ entry }`(하나)·`trash.empty{ all = true }`(모두): 영구히 지운다. 되돌릴 수 없어 **늘 엔진의 확인 창**을 거친다
-//!   (kind `trash`). 콜백은 다 지운 뒤 (값 `{ removed, bytes, failed }`), 그만두었으면 ok = false
+//!   (kind `trash`). 콜백은 다 지운 뒤 (값 `{ removed, bytes, failed }`), 그만두었으면 ok = false. 모두 지우기는 휴지통을 새로 읽어 묻고
+//!   **확인 창에 보인 항목만** 지운다 (묻는 동안 다른 곳에서 지운 세션이 휩쓸리지 않게)
 //!
 //! 결과와 오류는 엔진이 알린다. 표는 UI API라 Lua식 snake_case다. JSON null은 Lua nil.
 
@@ -15,7 +16,7 @@ use crate::overlay::Confirm;
 use crate::pasteevent::human_size;
 use crate::state::{Effect, UiState};
 use porchr_client::mux::MuxClient;
-use porchr_proto::rpc::{code, method, TrashEmptyParams, TrashEmptyResult, TrashEntry, TrashListResult, TrashRef, TrashRestoreResult};
+use porchr_proto::rpc::{code, method, TrashEmptyFailed, TrashEmptyParams, TrashEmptyResult, TrashEntry, TrashListResult, TrashRef, TrashRestoreResult};
 use serde_json::{json, Value};
 
 /// 휴지통에 할 일 (`label`: 알림에 쓰는 보이는 이름)
@@ -23,7 +24,10 @@ use serde_json::{json, Value};
 pub enum Job {
     Restore { entry: String, label: String },
     Delete { entry: String, label: String },
-    DeleteAll,
+    /// 모두 비우기의 첫 걸음: 휴지통을 새로 읽는다 (답이 오면 확인 창)
+    AskAll,
+    /// 확인 창에 보인 항목들
+    DeleteAll { entries: Vec<String> },
 }
 
 /// 한 일의 답
@@ -31,15 +35,40 @@ pub enum Job {
 pub enum Done {
     Restored(TrashRestoreResult),
     Emptied(TrashEmptyResult),
+    Listed(TrashListResult),
 }
 
 /// 코어에 보낸다 (app.rs가 뒤에서 부른다)
 pub async fn run(client: &MuxClient, job: &Job) -> anyhow::Result<Done> {
     match job {
         Job::Restore { entry, .. } => client.call_as(method::TRASH_RESTORE, TrashRef { entry: entry.clone() }).await.map(Done::Restored),
-        Job::Delete { entry, .. } => client.call_as(method::TRASH_EMPTY, TrashEmptyParams { entry: Some(entry.clone()), all: false }).await.map(Done::Emptied),
-        Job::DeleteAll => client.call_as(method::TRASH_EMPTY, TrashEmptyParams { entry: None, all: true }).await.map(Done::Emptied),
+        Job::Delete { entry, .. } => delete(client, std::slice::from_ref(entry)).await.map(Done::Emptied),
+        Job::AskAll => list(client).await.map(Done::Listed),
+        Job::DeleteAll { entries } => delete(client, entries).await.map(Done::Emptied),
     }
+}
+
+pub async fn list(client: &MuxClient) -> anyhow::Result<TrashListResult> {
+    client.call_as(method::TRASH_LIST, json!({})).await
+}
+
+/// 항목을 하나씩 영구히 지운다. 지금 휴지통에 그 이름 그대로 있는 것만: 코어는 꼭 맞는 이름이 없으면 앞부분이 맞는 다른 항목을 고른다
+/// (`<세션 id>`가 그사이 없어졌고 같은 세션을 또 지운 `<세션 id>-<밀리초>`가 남았을 때). 없어진 것은 할 일이 없는 것이다
+async fn delete(client: &MuxClient, entries: &[String]) -> anyhow::Result<TrashEmptyResult> {
+    let now = list(client).await?;
+    let mut out = TrashEmptyResult::default();
+    for entry in entries.iter().filter(|e| now.entries.iter().any(|n| n.entry == **e)) {
+        match client.call_as::<_, TrashEmptyResult>(method::TRASH_EMPTY, TrashEmptyParams { entry: Some(entry.clone()), all: false }).await {
+            Ok(r) => {
+                out.removed.extend(r.removed);
+                out.bytes += r.bytes;
+                out.failed.extend(r.failed);
+            }
+            // 하나가 안 돼도 나머지는 지운다
+            Err(e) => out.failed.push(TrashEmptyFailed { entry: entry.clone(), message: format!("{e:#}") }),
+        }
+    }
+    Ok(out)
 }
 
 fn size(bytes: u64) -> String {
@@ -98,18 +127,7 @@ impl UiState {
                 self.trash_confirm(t!("trash.delete_title").into_owned(), line, Job::Delete { entry, label }, cb);
                 Ok(vec![])
             }
-            ("trash.empty", None, true) => {
-                let line = match &self.trash {
-                    Some(l) if l.entries.is_empty() => {
-                        self.notify(t!("trash.already_empty"));
-                        return Ok(cb.map(|id| Effect::PluginCallback { id, ok: false, value: None }).into_iter().collect());
-                    }
-                    Some(l) => t!("trash.empty_line", n = l.entries.len(), size = size(l.total_bytes)),
-                    None => t!("trash.empty_line_unknown"),
-                };
-                self.trash_confirm(t!("trash.empty_title").into_owned(), format!("· {line}"), Job::DeleteAll, cb);
-                Ok(vec![])
-            }
+            ("trash.empty", None, true) => Ok(vec![Effect::Trash { job: Job::AskAll, cb }]),
             // 하나인지 모두인지 모호하면 (둘 다·둘 다 없음) 아무것도 지우지 않는다
             _ => Err(t!("plugin.action_arg_missing", name = name, arg = "entry").into_owned()),
         }
@@ -128,9 +146,30 @@ impl UiState {
         });
     }
 
-    /// 코어의 답을 알리고 콜백 값을 낸다 (`Err`는 거절한 까닭 글)
-    pub(crate) fn trash_done(&mut self, job: &Job, result: Result<Done, String>) -> (bool, Value) {
-        match result {
+    /// 모두 비우기: 새로 읽은 휴지통을 확인 창에 보인다. 띄웠으면 true (콜백은 답한 뒤에). 비었거나 그사이 다른 확인 창이 떴으면 하지 않는다
+    fn trash_ask_all(&mut self, l: TrashListResult, cb: Option<u64>) -> bool {
+        if l.entries.is_empty() {
+            self.notify(t!("trash.already_empty"));
+            return false;
+        }
+        if self.confirm.is_some() {
+            return false;
+        }
+        let line = t!("trash.empty_line", n = l.entries.len(), size = size(l.total_bytes));
+        let entries = l.entries.into_iter().map(|e| e.entry).collect();
+        self.trash_confirm(t!("trash.empty_title").into_owned(), format!("· {line}"), Job::DeleteAll { entries }, cb);
+        true
+    }
+
+    /// 코어의 답을 알리고 콜백에 줄 것을 낸다 (`Err`는 거절한 까닭 글). None이면 콜백은 확인 창의 답이 부른다
+    pub(crate) fn trash_done(&mut self, job: &Job, cb: Option<u64>, result: Result<Done, String>) -> Option<(bool, Value)> {
+        Some(match result {
+            Ok(Done::Listed(l)) => {
+                if self.trash_ask_all(l, cb) {
+                    return None;
+                }
+                (false, Value::Null)
+            }
             Err(m) => {
                 self.error(m.clone());
                 (false, json!(m))
@@ -161,7 +200,7 @@ impl UiState {
                 let failed: Vec<Value> = r.failed.iter().map(|f| json!({ "entry": f.entry, "message": f.message })).collect();
                 (failed.is_empty(), json!({ "removed": r.removed, "bytes": r.bytes, "failed": failed }))
             }
-        }
+        })
     }
 }
 
@@ -201,9 +240,9 @@ mod tests {
         let job = Job::Restore { entry: "aaaa1111-1".into(), label: "첫 세션".into() };
         assert_eq!(s.trash_action("trash.restore", &json!({ "entry": "aaaa1111-1" }), Some(7)), Ok(vec![Effect::Trash { job: job.clone(), cb: Some(7) }]));
         assert!(s.confirm.is_none());
-        let (ok, v) = s.trash_done(&job, Ok(Done::Restored(TrashRestoreResult { session_id: "aaaa1111".into(), promoted_from: None })));
+        let (ok, v) = s.trash_done(&job, None, Ok(Done::Restored(TrashRestoreResult { session_id: "aaaa1111".into(), promoted_from: None }))).unwrap();
         assert_eq!((ok, v["session_id"].as_str(), notice(&s)), (true, Some("aaaa1111"), "되살렸다: 첫 세션"));
-        let (_, v) = s.trash_done(&job, Ok(Done::Restored(TrashRestoreResult { session_id: "aaaa1111".into(), promoted_from: Some("p".into()) })));
+        let (_, v) = s.trash_done(&job, None, Ok(Done::Restored(TrashRestoreResult { session_id: "aaaa1111".into(), promoted_from: Some("p".into()) }))).unwrap();
         assert_eq!((v["promoted_from"].as_str(), notice(&s)), (Some("p"), "되살렸다: 첫 세션 (부모 세션이 목록에 없어 main으로)"));
     }
 
@@ -219,20 +258,25 @@ mod tests {
         let one = Job::Delete { entry: "aaaa1111-1".into(), label: "첫 세션".into() };
         assert_eq!(s.confirm_answer(ConfirmOutcome::Yes), vec![Effect::Trash { job: one.clone(), cb: Some(8) }], "콜백은 다 지운 뒤에");
 
-        assert_eq!(s.trash_action("trash.empty", &json!({ "all": true }), None), Ok(vec![]));
-        assert_eq!(s.confirm.as_ref().map(|c| (c.title.as_str(), c.lines[0].as_str())), Some((" 휴지통 비우기 ", "· 휴지통의 세션 2개 모두 (3.0 MB)")));
-        assert_eq!(s.confirm_answer(ConfirmOutcome::Yes), vec![Effect::Trash { job: Job::DeleteAll, cb: None }]);
+        // 모두: 새로 읽은 목록으로 묻고, 보인 항목만 지운다
+        assert_eq!(s.trash_action("trash.empty", &json!({ "all": true }), Some(9)), Ok(vec![Effect::Trash { job: Job::AskAll, cb: Some(9) }]));
+        assert!(s.confirm.is_none());
+        let fresh = TrashListResult { entries: vec![entry("bbbb2222-2", None, 10), entry("cccc3333", None, 10)], total_bytes: 20 };
+        assert_eq!(s.trash_done(&Job::AskAll, Some(9), Ok(Done::Listed(fresh))), None, "콜백은 답한 뒤에");
+        assert_eq!(s.confirm.as_ref().map(|c| (c.title.as_str(), c.lines[0].as_str())), Some((" 휴지통 비우기 ", "· 휴지통의 세션 2개 모두 (1 KB)")));
+        let all = Job::DeleteAll { entries: vec!["bbbb2222-2".into(), "cccc3333".into()] };
+        assert_eq!(s.confirm_answer(ConfirmOutcome::Yes), vec![Effect::Trash { job: all.clone(), cb: Some(9) }]);
 
-        let (ok, _) = s.trash_done(&one, Ok(Done::Emptied(TrashEmptyResult { removed: vec!["aaaa1111-1".into()], bytes: 3 * 1024 * 1024, failed: vec![] })));
+        let (ok, _) = s.trash_done(&one, None, Ok(Done::Emptied(TrashEmptyResult { removed: vec!["aaaa1111-1".into()], bytes: 3 * 1024 * 1024, failed: vec![] }))).unwrap();
         assert_eq!((ok, notice(&s)), (true, "영구히 지웠다: 첫 세션 (3.0 MB)"));
         assert!(s.trash.is_none(), "바뀐 휴지통은 다시 읽는다");
         let failed = vec![TrashEmptyFailed { entry: "bbbb2222-2".into(), message: "권한 없음".into() }];
-        let (ok, v) = s.trash_done(&Job::DeleteAll, Ok(Done::Emptied(TrashEmptyResult { removed: vec!["x".into()], bytes: 10, failed })));
+        let (ok, v) = s.trash_done(&all, None, Ok(Done::Emptied(TrashEmptyResult { removed: vec!["x".into()], bytes: 10, failed }))).unwrap();
         assert_eq!((ok, v["failed"][0]["message"].as_str()), (false, Some("권한 없음")));
         assert!(notice(&s).contains("1개를 지우지 못했다") && notice(&s).contains("권한 없음"), "{}", notice(&s));
     }
 
-    /// 하나인지 모두인지 모호하면 지우지 않는다. 빈 휴지통은 묻지 않는다. 읽은 적이 없어도 (다른 플러그인이 불렀다) 묻고 지운다
+    /// 하나인지 모두인지 모호하면 지우지 않는다. 빈 휴지통은 묻지 않는다. 그사이 뜬 다른 확인 창을 덮지 않는다. 읽은 적이 없는 항목도 묻는다
     #[test]
     fn unclear_or_empty_deletes_nothing() {
         let mut s = st();
@@ -240,12 +284,16 @@ mod tests {
             assert!(s.trash_action("trash.empty", &bad, None).is_err(), "{bad}");
             assert!(s.confirm.is_none(), "{bad}");
         }
-        s.trash = Some(TrashListResult::default());
-        assert_eq!(s.trash_action("trash.empty", &json!({ "all": true }), Some(3)), Ok(vec![Effect::PluginCallback { id: 3, ok: false, value: None }]));
+        assert_eq!(s.trash_done(&Job::AskAll, Some(3), Ok(Done::Listed(TrashListResult::default()))), Some((false, Value::Null)));
         assert_eq!((s.confirm.is_none(), notice(&s)), (true, "휴지통이 비어 있다"));
+        s.confirm_delete(vec!["s".into()]);
+        let other = s.confirm.clone();
+        assert!(other.is_some());
+        let one = TrashListResult { entries: vec![entry("aaaa1111-1", None, 1)], total_bytes: 1 };
+        assert_eq!(s.trash_done(&Job::AskAll, Some(3), Ok(Done::Listed(one))), Some((false, Value::Null)));
+        assert_eq!(s.confirm, other);
+        s.confirm = None;
         s.trash = None;
-        s.trash_action("trash.empty", &json!({ "all": true }), None).unwrap();
-        assert_eq!(s.confirm.take().map(|c| c.lines[0].clone()).as_deref(), Some("· 휴지통의 세션 모두"));
         s.trash_action("trash.empty", &json!({ "entry": "cccc3333-3" }), None).unwrap();
         assert_eq!(s.confirm.take().map(|c| c.lines[0].clone()).as_deref(), Some("· cccc3333"));
     }
@@ -256,7 +304,7 @@ mod tests {
         let m = failed_text(Some(code::METHOD_NOT_FOUND), "모르는 메서드");
         assert!(m.contains("옛 코어"), "{m}");
         let m = failed_text(Some(code::TRASH_NOT_FOUND), "없는 항목");
-        let (ok, v) = s.trash_done(&Job::DeleteAll, Err(m));
+        let (ok, v) = s.trash_done(&Job::AskAll, None, Err(m)).unwrap();
         assert_eq!((ok, v.as_str(), notice(&s)), (false, Some("휴지통: 없는 항목"), "휴지통: 없는 항목"));
     }
 }
