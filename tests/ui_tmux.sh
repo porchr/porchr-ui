@@ -5935,6 +5935,8 @@ SA="$("$BIN" new --cwd "$AYD")"
 "${TM[@]}" new-session -d -s ui -x 120 -y 36 "exec bash --noprofile --norc"
 ui "$SA" --plugin "'$NVIM'"
 wait_for "┌ 입력" || fail "켜기 (Antigravity)"
+# 고르기 창은 열 때의 상태를 보인다: 코어의 확인이 끝난 뒤에 연다
+for _ in $(seq 1 100); do grep -q "antigravity 확인: 모델" "$PORCHR_STATE_DIR/logs/core.log" && break; sleep 0.1; done; sleep 0.2
 keys Escape; keys Space; text "fA"
 wait_for "새 세션 · 에이전트 고르기" || fail "에이전트 고르기 창"
 wait_for "Antigravity .*1.6.4" || fail "이름과 판"
