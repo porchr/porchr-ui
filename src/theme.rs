@@ -180,6 +180,8 @@ groups! {
     ErrorMsg = link(Hl::Error);
     /// 고른 블록 왼쪽 막대 ▌
     BlockBar = link(Hl::Info);
+    /// 스크롤하는 동안 대화 창·canvas window 맨 오른쪽 칸에 겹치는 스크롤바 (바탕은 그 칸의 것)
+    ScrollBar = link(Hl::Dim);
 
     // ── Markdown ──
     MdH1 = Def::Style(s().add_modifier(B.union(U)));

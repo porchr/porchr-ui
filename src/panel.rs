@@ -735,7 +735,7 @@ mod tests {
         let n = WinName::intern("side");
         assert_eq!(p.win_by_id(id).map(|w| w.name), Some(n));
         assert!(p.focus_ok(n));
-        p.win_mut(n).unwrap().view = WinView { width: 10, height: 4, top: 0 };
+        p.win_mut(n).unwrap().view = WinView { width: 10, height: 4, ..Default::default() };
         p.set_cursor(n, 6);
         assert_eq!(p.win(n).unwrap().view.top, 3, "커서가 보이게");
         p.set_cursor(n, 99);

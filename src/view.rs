@@ -2539,6 +2539,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState, lead: bool) {
     for (dy, item, links) in row_links {
         record_links(f.buffer_mut(), area, area.y + dy, area.x + 2, item, &links, &mut s.link_cells);
     }
+    let session = s.session_id.clone();
+    crate::scrollbar::draw(f, area, s, WinName::TRANSCRIPT, session, rows.len(), top);
     if cursor {
         let p = s.body.cursor();
         let r = s.body.row_of(p);
@@ -2957,6 +2959,7 @@ fn draw_canvas(f: &mut Frame, area: Rect, s: &mut UiState, name: WinName) {
     for (dy, links) in row_links {
         record_links(f.buffer_mut(), area, area.y + dy, area.x + CANVAS_PAD as u16, usize::MAX - id as usize, &links, &mut s.link_cells);
     }
+    crate::scrollbar::draw(f, area, s, name, &path, rows.len(), top);
     if cursor && focused {
         let p = s.body.cursor();
         let r = s.body.row_of(p);

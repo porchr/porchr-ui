@@ -126,6 +126,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `shiftwidth` | `2` | `>` `<`, `edit.indent`, smarttab BS의 칸 수 (1~16, 늘 공백) |
 | `normal_after_submit` | `false` | 글을 받는 모드에서 보내고 코어가 받으면 글을 받지 않고 visual도 아닌 첫 모드로 |
 | `transcript_padding_top` | `1` | 내장 기본 배치에서 대화 창 위 빈 줄 수 (0~3) |
+| `scrollbar` | `true` | 대화나 canvas를 스크롤하는 동안 그 window의 맨 오른쪽 글 칸에 얇은 스크롤바를 글 위로 겹쳐 그린다. 마지막으로 스크롤한 뒤 1초면 사라진다. 글 폭은 그대로다. `false`면 끈다 |
 | `hide_work` | `false` | 작업 과정(Work)을 숨긴 채 시작한다 (`transcript.toggle_work`). 처음 띄울 때 한 번만 본다 |
 | `buffer_follow` | `"replace"` | `/clear`·흐름 넘기기로 이어진 새 세션이 buffer 목록의 옛 세션 자리를 갖는다. `"append"`면 옛 세션을 남기고 새 세션을 끝에 ([window 나누기·buffer 목록](#window-나누기buffer-목록)) |
 | `buffer_subs` | `false` | `true`면 에이전트가 띄운 sub 세션을 부모 세션이 목록에 있는 탭의 buffer 목록 끝에 넣는다 (보이지는 않는다). `false`면 볼 때 든다 |
@@ -449,7 +450,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 
 이기는 정의: `porchr.hl.set` > 테마 파일 > 엔진 기본값 (색 없이: 굵게·뒤집기·흐리게와 link) > `set(…, { default = true })`. 그래서 사용자 `init.lua`의 색은 테마를 바꿔도 남고, 부품 플러그인은 테마를 덮지 않고 자기 기본값을 놓을 수 있다.
 
-엔진 이름표 (`src/theme.rs`의 `Hl`): `Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank` (기본) 그리고 `FlashBackdrop` `FlashMatch` `FlashCurrent` `FlashLabel`(flash.nvim과 같은 이름: 흐린 글, 맞는 곳, 다음 맞는 곳, 이름표·찾는 글자) `StateIdle` `StateRunning` `StateWaiting` `StateExited` `AgentBusy` `UserPrompt` `UserPromptMark` `UserPromptBg` `Thinking` `ToolRunning` `ToolDone` `ToolFailed` `ToolTitle` `ToolOutput` `DiffAdd` `DiffDelete` `Asking` `Allowed` `Denied` `PlanDone` `PlanActive` `TurnEnd` `TurnCancelled` `TurnError` `ErrorMsg` `BlockBar` `MdH1` `MdH2` `MdH3` `MdCode` `MdCodeBlock` `MdQuote` `MdDeco` `MdLink` `WinBorder` `WinBorderNC` `CursorLine` `AskBorder` `AskSelected` `AskHint` `TreeCursorLine` `TreeFolder` `TreeCurrent` `FloatBorder` `FloatHint` `ConfirmBorder` `Notify` `NotifyWarn` `NotifyError` `WhichKey` `WhichKeyGroup` `WhichKeyDesc` `PickerCursor` `PickerPrompt` `CmdlinePrompt` `NotFound` `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`. 화면 플러그인은 자기 이름표를 정한다 (porchr-code: `AgentVerb`, `PermissionAuto`, `TreeCursor` …).
+엔진 이름표 (`src/theme.rs`의 `Hl`): `Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank` (기본) 그리고 `FlashBackdrop` `FlashMatch` `FlashCurrent` `FlashLabel`(flash.nvim과 같은 이름: 흐린 글, 맞는 곳, 다음 맞는 곳, 이름표·찾는 글자) `StateIdle` `StateRunning` `StateWaiting` `StateExited` `AgentBusy` `UserPrompt` `UserPromptMark` `UserPromptBg` `Thinking` `ToolRunning` `ToolDone` `ToolFailed` `ToolTitle` `ToolOutput` `DiffAdd` `DiffDelete` `Asking` `Allowed` `Denied` `PlanDone` `PlanActive` `TurnEnd` `TurnCancelled` `TurnError` `ErrorMsg` `BlockBar` `ScrollBar` `MdH1` `MdH2` `MdH3` `MdCode` `MdCodeBlock` `MdQuote` `MdDeco` `MdLink` `WinBorder` `WinBorderNC` `CursorLine` `AskBorder` `AskSelected` `AskHint` `TreeCursorLine` `TreeFolder` `TreeCurrent` `FloatBorder` `FloatHint` `ConfirmBorder` `Notify` `NotifyWarn` `NotifyError` `WhichKey` `WhichKeyGroup` `WhichKeyDesc` `PickerCursor` `PickerPrompt` `CmdlinePrompt` `NotFound` `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`. 화면 플러그인은 자기 이름표를 정한다 (porchr-code: `AgentVerb`, `PermissionAuto`, `TreeCursor` …).
 
 ### `porchr.theme`
 

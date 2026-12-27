@@ -135,6 +135,8 @@ pub struct WinView {
     pub width: usize,
     pub height: usize,
     pub top: usize,
+    /// 스크롤 자취 (대화 창·canvas window의 스크롤바, scrollbar.rs)
+    pub trail: crate::scrollbar::Trail,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

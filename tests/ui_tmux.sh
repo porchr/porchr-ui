@@ -55,6 +55,7 @@
 #       welcome·글 속 경로(porchr#46: 세션 없이 켜기·첫 글이 띄운 폴더에 새 세션·gf·canvas 안 상대 링크·<C-w>f·.md가 아니면 알림·마지막 세션 빼기와 마지막 window 닫기는 welcome)
 #       탭(porchr#46: 새 탭은 welcome·탭마다 지금 세션과 세션 트리·gt gT·buffer 줄 탭 번호·트리 t·Ctrl+T·<C-w>gf 새 탭·마지막 window를 닫으면 탭 닫기·다른 탭 닫기·normal Ctrl+X + { } 1~9 x)
 #       캔버스(porchr#47: 캔버스 밖 .md는 gf·고르기 창에 없음, 에이전트가 쓴 캔버스 알림 canvas_open notify·Space fc·split below·tab, 보이면 다시 그리기만)
+#       스크롤바(porchr-ui#38: 스크롤하는 동안만 맨 오른쪽 칸에, 새 글을 따라갈 때는 없음, 끄기)
 #       휴지통 창(porchr#66: Space ft·Ctrl+X z, 확인 창을 거쳐 영구히 지우기, 되살리기, 비우기)
 #       화면 도구(porchr#53: 에이전트가 ui_open으로 캔버스·다른 세션을 오른쪽·아래·새 탭에, ui_view, 포커스·지금 탭·보내는 세션은 그대로)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
@@ -6018,6 +6019,40 @@ keys Escape; wait_for_gone "┌ 휴지통" || fail "Esc로 닫는다 (normal)"
 pass "휴지통 창: 맨 아래 줄은 모두 비우기, normal 조작 Ctrl+X z"
 "$BIN" stop > /dev/null
 printf "$KO" > "$PORCHR_CONFIG"
+
+# --- 스크롤바 (porchr-ui#38): 스크롤하는 동안만 대화 창 맨 오른쪽 글 칸에 겹쳐 뜨고 잠시 뒤 사라진다 (덮었던 글이 돌아온다). 새 글을 따라 내려가는
+#     동안에는 뜨지 않는다. porchr.opt.scrollbar = false면 없다 ---
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
+export PORCHR_SOCKET="$TMP/core-sbar.sock" PORCHR_STATE_DIR="$TMP/state-sbar"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.002
+printf "$KO" > "$PORCHR_CONFIG"
+SBS="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SBS" --plugin "'$NVIM'"
+"${TM[@]}" resize-window -t ui -x 100 -y 20 >/dev/null 2>&1; sleep 0.4
+wait_for "입력 · NORMAL" || fail "켜기 (스크롤바)"
+bar_lines() { { screen | grep -n "▐$" || true; } | cut -d: -f1 | tr '\n' ' '; }
+text "iMarkdown으로만 답해."; keys Enter
+for _ in $(seq 1 60); do [ -z "$(bar_lines)" ] || fail "새 글을 따라 내려가는 동안에는 뜨지 않는다: $(bar_lines)"; has "$TE" && break; sleep 0.05; done
+wait_for "$TE" || fail "턴이 끝나야 한다 (스크롤바)"
+keys Escape; sleep 0.3
+keys C-k; text "gg"
+for _ in $(seq 1 20); do BL="$(bar_lines)"; [ -n "$BL" ] && break; sleep 0.05; done
+[ -n "$BL" ] || fail "맨 위로 가면 맨 오른쪽 칸에 스크롤바"
+[ "${BL%% *}" -le 3 ] || fail "맨 위면 막대도 맨 위: $BL"
+for _ in $(seq 1 40); do [ -z "$(bar_lines)" ] && break; sleep 0.1; done
+[ -z "$(bar_lines)" ] || fail "잠시 뒤 사라진다: $(bar_lines)"
+text "G"; for _ in $(seq 1 20); do BG="$(bar_lines)"; [ -n "$BG" ] && break; sleep 0.05; done
+[ -n "$BG" ] && [ "${BG%% *}" -gt "${BL%% *}" ] || fail "맨 아래로 가면 막대도 아래: $BL → $BG"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (스크롤바)"
+printf 'porchr.opt.scrollbar = false\n' > "$TMP/init.lua"
+ui "$SBS" --plugin "'$NVIM'"
+"${TM[@]}" resize-window -t ui -x 100 -y 20 >/dev/null 2>&1; sleep 0.4
+wait_for "$TE" || fail "다시 켜기 (스크롤바 끔)"
+keys Escape; keys C-k; text "gg"; wait_for "❯ Markdown으로만 답해" || fail "맨 위로 (스크롤바 끔)"
+for _ in $(seq 1 10); do [ -z "$(bar_lines)" ] || fail "porchr.opt.scrollbar = false면 없다: $(bar_lines)"; sleep 0.05; done
+rm "$TMP/init.lua"
+pass "스크롤바: 스크롤하는 동안만 맨 오른쪽 칸에 겹쳐 뜨고 사라진다, 새 글을 따라갈 때는 없다, porchr.opt.scrollbar = false"
+"$BIN" stop > /dev/null
 
 UI_TMUX_PASSED=1
 echo "PASS"
