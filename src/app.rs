@@ -1603,6 +1603,12 @@ impl App {
         let sid = self.state.session_id.clone();
         match e {
             Effect::Prompt(text) => {
+                // 권한 모드를 아직 묻지 못한 세션이면 (붙을 때 다른 창이 떠 있었다, 포커스로 옮겨 왔다, 방금 welcome에서 만들었다) 보내기 전에
+                // 묻는다. 글은 입력창에 남는다: 답하고 다시 보낸다
+                self.ask_undecided().await;
+                if self.state.setup.open {
+                    return Flow::Continue;
+                }
                 // 입력창이 쥔 그림 가운데 글에 자리 글이 남은 것 (attach.rs). 보내지 못하면 입력창에 그대로 남는다
                 let images = self.state.input.images_for(&text).iter().map(|i| i.to_prompt()).collect();
                 match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: sid, text: text.clone(), images }).await {

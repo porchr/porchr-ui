@@ -5905,6 +5905,21 @@ keys Escape; wait_for_gone "처음 실행" || fail "Esc"
 keys Space; text "fn"; sleep 0.8; pick_outside; wait_for "$(cut -c1-8 <<<"$SG2")" || fail "다시 그 세션으로"
 sleep 0.5; has "처음 실행" && fail "Esc 뒤에는 옮길 때마다 묻지 않는다"
 pass "밖에서 만든 다른 에이전트의 세션을 열 때도 권한 모드를 묻는다 (Esc면 한 번만)"
+# 켤 때 다른 창(기본 에이전트의 처음 실행 창)이 먼저 떠서 묻지 못했으면 글을 보내기 전에 묻는다. 글은 입력창에 남고 보내지 않았다
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (다른 에이전트)"
+"$BIN" stop > /dev/null; mv "$PORCHR_STATE_DIR/setup.json" "$TMP/setup-keep.json"
+ui "$SG2" --plugin "'$NVIM'"
+wait_for "claude를 어떤 권한 모드로 띄울까" || fail "기본 에이전트의 창이 먼저"
+sleep 0.4; keys Escape; wait_for_gone "처음 실행" || fail "Esc (기본 에이전트)"
+keys Escape; text "i"; text "say 아직안된다"; keys Enter
+wait_for "grok을 어떤 권한 모드로 띄울까" || fail "보내기 전에 묻는다"
+grep -q "아직안된다" "$FAKE_GROK_DIR/requests.jsonl" && fail "묻기 전에 보냈다"
+sleep 0.4; text "1"; keys Enter; wait_for_gone "처음 실행" || fail "답"
+has "say 아직안된다" || fail "글은 입력창에 남는다"
+keys Enter
+for _ in $(seq 1 60); do grep -q "아직안된다" "$FAKE_GROK_DIR/requests.jsonl" && break; sleep 0.1; done
+grep -q "아직안된다" "$FAKE_GROK_DIR/requests.jsonl" || fail "답한 뒤 다시 보낸 글이 간다"
+pass "권한 모드를 아직 묻지 못한 세션이면 글을 보내기 전에 묻고, 글은 입력창에 남는다"
 "$BIN" stop > /dev/null
 export PORCHR_GROK_BIN=/no-such-dir/grok
 
