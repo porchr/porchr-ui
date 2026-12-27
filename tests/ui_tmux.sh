@@ -698,7 +698,7 @@ has "  NORMAL" || fail "입력창이 꺼지면 모드는 에이전트 줄에"
 keys Space; text "ui"; wait_for "┌ 입력 · NORMAL" || fail "Space ui로 다시 켠다"
 pass "porchr-nvim: Space ui 입력창 켜기/끄기, 꺼지면 모드는 에이전트 줄"
 keys Space; text "n"; wait_for "지난 알림 (" || fail "Space n 지난 알림"
-has "플러그인: porchr-nvim 0.1.0" || fail "지난 알림에 읽은 플러그인(매니페스트의 이름과 버전)이 남아 있어야 한다"
+has "플러그인: porchr-nvim 0.2.0" || fail "지난 알림에 읽은 플러그인(매니페스트의 이름과 버전)이 남아 있어야 한다"
 keys Escape; sleep 0.2
 keys Space; text "ㅂㅂ"
 wait_for "\[ui 끝남\]" || fail "한글 상태의 Space ㅂㅂ(= Space qq)로 나가야 한다"
