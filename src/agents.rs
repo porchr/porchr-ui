@@ -36,6 +36,8 @@ pub struct Agents {
     pub default: Option<String>,
     /// 코어가 `agents.get`을 모른다 (옛 코어)
     pub unsupported: bool,
+    /// 권한 모드를 이미 물은 에이전트: 닫으면(Esc) 세션을 옮길 때마다 다시 묻지 않는다
+    pub asked_mode: std::collections::BTreeSet<String>,
     /// 이미 알린 문제 (에이전트마다)
     warned: BTreeMap<String, Problem>,
 }
@@ -44,6 +46,11 @@ impl Agents {
     /// 기본 에이전트의 이름
     pub fn default_agent(&self) -> &str {
         self.default.as_deref().unwrap_or("claude")
+    }
+
+    /// 에이전트를 고르지 않은 새 세션을 만들 때 코어에 보낼 이름: 코어가 그때의 설정으로 정하게 비운다. 그것을 모르는 옛 코어면 claude
+    pub fn unpicked(&self) -> &'static str {
+        if self.default.is_some() { "" } else { "claude" }
     }
 
     /// 사람에게 보이는 이름: 코어가 알린 것, 모르면 아는 이름
@@ -153,6 +160,7 @@ mod tests {
         assert_eq!((a.label("grok"), a.label("claude"), a.label("새것")), ("Grok".into(), "Claude Code".into(), "새것".into()));
         assert_eq!(a.update(grok(Some(true), Some(false)), "grok").map(|w| w.1), Some(Problem::LoggedOut), "지금 세션의 에이전트");
         assert_eq!(a.set_all(vec![grok(Some(false), None)], Some("grok".into()), "claude").len(), 1, "기본 에이전트");
-        assert_eq!(a.default_agent(), "grok");
+        assert_eq!((a.default_agent(), a.unpicked()), ("grok", ""));
+        assert_eq!(Agents::default().unpicked(), "claude", "옛 코어");
     }
 }

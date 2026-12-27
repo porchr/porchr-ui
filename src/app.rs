@@ -1172,11 +1172,23 @@ impl App {
         r.agent(self.state.agents.default_agent()).filter(|a| a.needs_choice)
     }
 
-    /// 새 세션을 열었다: 그 에이전트의 권한 모드를 아직 고르지 않았으면 묻는다 (첫 글을 보낼 때 정해진다). 이미 창이 떠 있으면 그대로
+    /// 세션을 열었다 (다른 곳에서 만든 것도, 켤 때 준 것도): 기본 에이전트가 아닌 에이전트이고, 지금 띄우면 권한 모드 없이 그 CLI 자기 설정대로
+    /// 뜰 세션이면 묻는다. 기본 에이전트의 것은 켤 때 묻는다
+    pub async fn ask_undecided(&mut self) {
+        let Some(i) = self.state.sessions.get(&self.state.session_id) else { return };
+        let undecided = !i.started && i.permission_mode.is_none() && i.launch_permission_mode.is_none();
+        let agent = i.agent.clone();
+        if undecided && agent != self.state.agents.default_agent() && !self.state.agents.asked_mode.contains(&agent) {
+            self.ask_new_agent(&agent).await;
+        }
+    }
+
+    /// 그 에이전트의 권한 모드를 아직 고르지 않았으면 묻는다 (첫 글을 보낼 때 정해진다). 이미 창이 떠 있으면 그대로
     async fn ask_new_agent(&mut self, agent: &str) {
-        if self.state.setup.open || self.new_session_mode.is_some() {
+        if self.state.setup.open {
             return;
         }
+        self.state.agents.asked_mode.insert(agent.to_string());
         match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
             Ok(r) => {
                 if let Some(a) = r.agent(agent).filter(|a| a.needs_choice) {
@@ -1666,10 +1678,13 @@ impl App {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
                 }
             }
-            Effect::NewAgentSession { agent, cwd } => match self.switch_to_new_session(cwd, None, Some(agent.clone())).await {
-                Ok(()) => self.ask_new_agent(&agent).await,
-                Err(e) => self.state.error(t!("app.new_session_failed", error = format!("{e:#}"))),
-            },
+            Effect::NewAgentSession { agent, cwd } => {
+                // 에이전트를 골랐으니 앞서 닫았어도 다시 묻는다 (세션에 붙을 때, [`Self::ask_undecided`])
+                self.state.agents.asked_mode.remove(&agent);
+                if let Err(e) = self.switch_to_new_session(cwd, None, Some(agent)).await {
+                    self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
+                }
+            }
             Effect::NewSubSession { parent, cwd } => {
                 if let Err(e) = self.switch_to_new_session(Some(cwd), Some(parent), None).await {
                     self.state.error(t!("app.new_sub_failed", error = format!("{e:#}")));
@@ -1930,9 +1945,7 @@ impl App {
         let cwd = cwd.unwrap_or_else(|| self.state.cwd.clone());
         // sub는 부모의 권한 모드를 따른다: `--permission-mode`로 띄운 porchr-ui의 모드를 넘기지 않는다
         let mode = if parent.is_some() { None } else { self.new_session_mode.clone() };
-        let agent = agent
-            .or_else(|| self.state.sessions.get(parent.as_deref()?).map(|p| p.agent.clone()))
-            .unwrap_or_else(|| self.state.agents.default_agent().to_string());
+        let agent = agent.unwrap_or_else(|| self.state.agents.unpicked().to_string());
         let id = Self::create_in(&self.client, &agent, &cwd, mode, parent).await?;
         self.attach(&id).await?;
         // 화면이 바뀌니 기록만 (세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
@@ -2148,8 +2161,7 @@ impl App {
     /// 같이 간다 (`/clear` 따라가기와 같다). 보내는 것은 부른 쪽
     async fn start_from_welcome(&mut self) -> Result<()> {
         let cwd = self.state.launch_cwd.clone().unwrap_or_else(|| self.state.cwd.clone());
-        let agent = self.state.agents.default_agent().to_string();
-        let id = Self::create_in(&self.client, &agent, &cwd, self.new_session_mode.clone(), None).await?;
+        let id = Self::create_in(&self.client, self.state.agents.unpicked(), &cwd, self.new_session_mode.clone(), None).await?;
         let input = std::mem::take(&mut self.state.input);
         let marks = std::mem::take(&mut self.state.input_marks);
         let browse = self.state.browse.take();
@@ -2296,6 +2308,7 @@ impl App {
             self.state.check_pending_hit(sub.last_seq);
         }
         self.sync_visible().await;
+        self.ask_undecided().await;
         Ok(())
     }
 

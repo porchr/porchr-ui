@@ -5888,6 +5888,23 @@ keys Space; text "fs"; sleep 0.8
 keys Space; text "fn"; sleep 0.8
 [ "$("$BIN" ls | grep -c grok)" = "$((N_GROK + 1))" ] || fail "새 세션은 기본 에이전트로: $("$BIN" ls)"
 pass "sub는 그 main의 에이전트, <leader>fn은 기본 에이전트"
+# 다른 곳에서 만든 세션을 열어도 묻는다 (권한 모드 없이 그 CLI 자기 설정대로 뜨지 않게). Esc로 닫으면 세션을 옮길 때마다 다시 묻지는 않는다
+"$BIN" stop > /dev/null; python3 -I - "$PORCHR_STATE_DIR/setup.json" <<'PY'
+import json, sys
+p = sys.argv[1]; v = json.load(open(p)); del v["agents"]["grok"]; json.dump(v, open(p, "w"))
+PY
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
+SG2="$("$BIN" new --cwd "$AGD" --agent grok)"; "$BIN" rename "$SG2" 밖에서만든것 > /dev/null
+"${TM[@]}" new-session -d -s ui -x 120 -y 36 "exec bash --noprofile --norc"
+ui "$SG" --plugin "'$NVIM'"
+wait_for "┌ 입력" || fail "다시 켜기"
+sleep 0.5; has "처음 실행" && fail "기본 에이전트의 세션으로 켜면 묻지 않는다"
+pick_outside() { keys Escape; keys Space Space; wait_for "세션 고르기" || fail "세션 고르기"; text "밖에서"; sleep 0.3; keys Enter; }
+pick_outside; wait_for "grok을 어떤 권한 모드로 띄울까" || fail "밖에서 만든 세션을 열 때 묻는다"
+keys Escape; wait_for_gone "처음 실행" || fail "Esc"
+keys Space; text "fn"; sleep 0.8; pick_outside; wait_for "$(cut -c1-8 <<<"$SG2")" || fail "다시 그 세션으로"
+sleep 0.5; has "처음 실행" && fail "Esc 뒤에는 옮길 때마다 묻지 않는다"
+pass "밖에서 만든 다른 에이전트의 세션을 열 때도 권한 모드를 묻는다 (Esc면 한 번만)"
 "$BIN" stop > /dev/null
 export PORCHR_GROK_BIN=/no-such-dir/grok
 
