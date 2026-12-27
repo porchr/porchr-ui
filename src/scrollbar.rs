@@ -3,7 +3,8 @@
 //! - 칸을 따로 두지 않는다 (글 폭은 그대로다). 막대가 덮는 칸만 바꾸고 그 칸의 바탕은 남긴다. window가 둘 이상일 때 비워 두는 맨 오른쪽 칸
 //!   (지금 window 표시 자리)은 글 칸이 아니라 겹치지 않는다
 //! - **스크롤인가는 그린 결과로 본다** ([`Trail`]): 같은 글을 같은 폭으로 그렸는데 맨 위 줄이 옮겨 갔으면 스크롤이다 (키·바퀴·끌기·찾기로 뛰기 …,
-//!   길마다 따로 알리지 않아도 된다). 맨 아래에서 새 글을 따라 내려간 것, 다른 세션으로 바꾼 것, 폭이 바뀌어 다시 감은 것은 아니다
+//!   길마다 따로 알리지 않아도 된다). 맨 아래에서 새 글을 따라 내려간 것, 다른 세션으로 바꾼 것(돌아온 세션의 보던 자리로 가는 것도), window 크기가
+//!   바뀐 것(나누기, 다시 감기)은 아니다
 //! - 끄기: `porchr.opt.scrollbar = false` (기본 true)
 
 use crate::state::UiState;
@@ -26,7 +27,7 @@ const BAR: &str = "▐";
 struct Seen {
     /// 무슨 글인가 (세션·canvas 파일)
     what: u64,
-    width: u16,
+    size: (u16, u16),
     top: usize,
     /// 맨 아래를 보고 있었나
     end: bool,
@@ -43,11 +44,16 @@ pub struct Trail {
 impl Trail {
     fn note(&mut self, now_seen: Seen, now: Instant) {
         let Some(was) = self.seen.replace(now_seen) else { return };
-        if was.what != now_seen.what || was.width != now_seen.width {
+        if was.what != now_seen.what || was.size != now_seen.size {
             self.moved = None;
         } else if was.top != now_seen.top && !(was.end && now_seen.end) {
             self.moved = Some(now);
         }
+    }
+
+    /// 엔진이 보는 곳을 옮겼다 (돌아온 세션의 보던 자리로): 다음에 그릴 때 스크롤로 세지 않는다
+    pub fn jumped(&mut self) {
+        *self = Self::default();
     }
 
     /// 언제까지 보이나 (지났으면 None)
@@ -81,7 +87,7 @@ pub fn draw(f: &mut Frame, area: Rect, s: &mut UiState, win: WinName, what: impl
     what.hash(&mut hash);
     let now = Instant::now();
     let trail = &mut s.wins.view_mut(win).trail;
-    trail.note(Seen { what: hash.finish(), width: area.width, top, end: top >= max }, now);
+    trail.note(Seen { what: hash.finish(), size: (area.width, area.height), top, end: top >= max }, now);
     let Some(until) = trail.until(now) else { return };
     if !s.scrollbar || max == 0 || h == 0 || area.width < 2 {
         return;
@@ -110,7 +116,7 @@ mod tests {
     use crate::model::Item;
 
     fn seen(what: u64, width: u16, top: usize, end: bool) -> Seen {
-        Seen { what, width, top, end }
+        Seen { what, size: (width, 20), top, end }
     }
 
     /// 스크롤만 센다: 처음 그리기, 새 글 따라가기, 다른 글, 다시 감기는 아니다
@@ -137,6 +143,11 @@ mod tests {
         t.note(seen(2, 80, 5, false), later);
         t.note(seen(2, 60, 9, false), later);
         assert_eq!(t.until(later), None, "폭이 바뀌어 다시 감았다");
+        t.note(Seen { size: (60, 8), ..seen(2, 60, 14, false) }, later);
+        assert_eq!(t.until(later), None, "window를 위아래로 나눴다");
+        t.jumped();
+        t.note(seen(2, 60, 40, false), later);
+        assert_eq!(t.until(later), None, "보던 자리로 돌아갔다");
     }
 
     #[test]

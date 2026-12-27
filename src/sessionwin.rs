@@ -187,7 +187,9 @@ impl UiState {
         self.selected = sp.cursor.0.min(self.transcript.items.len().saturating_sub(1));
         self.body_follow = false;
         let top = self.body.row_of(self.body.pos_of(sp.top));
-        self.wins.view_mut(WinName::TRANSCRIPT).top = top;
+        let view = self.wins.view_mut(WinName::TRANSCRIPT);
+        view.top = top;
+        view.trail.jumped();
     }
 
     /// 대화 자리 window가 아니게 된 window의 보기를 버린다 (닫힘, canvas를 보임, 닫은 탭), 다른 세션을 보이게 된 window의 보기도 (porchr#52).
