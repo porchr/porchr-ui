@@ -181,6 +181,10 @@ for l in sys.stdin.read().split("\n"):
 print("\n".join(runs))'; }
 has_flat() { local s; s="$(flat)"; grep -q -- "${1// /}" <<<"$s"; }
 wait_flat() { for _ in $(seq 1 100); do has_flat "$1" && return 0; sleep 0.1; done; return 1; }
+# 색까지 든 화면
+sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
+# 답 창은 뜬 뒤 0.3초 동안 확정을 받지 않는다 (ask.rs SETTLE). 그래서 창이 뜨면 조금 기다렸다가 누른다
+settle() { sleep 0.4; }
 count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
 wait_for_gone() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
@@ -397,8 +401,6 @@ pass "UI를 꺼도 에이전트는 돌고, 다시 켜면(앞 8글자로) 기록�
 keys C-q; wait_for "\[ui 끝남\]"
 
 # --- 권한: 답 창 (↑↓·숫자·Enter, 거절 이유, 글자+Enter 막기) ---
-# 답 창은 뜬 뒤 0.3초 동안 확정을 받지 않는다 (ask.rs SETTLE). 그래서 창이 뜨면 조금 기다렸다가 누른다
-settle() { sleep 0.4; }
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
 SID2="$("$BIN" new --cwd "$SANDBOX")"
@@ -1328,7 +1330,6 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 # --- 테마·아이콘: [ui] theme·icons, 24비트 색 바탕, nerd 글리프, Space uC 미리 보기·Esc 되돌리기·Enter 정하기 ---
 # 색은 tmux가 기억한 칸 속성(capture-pane -e)의 24비트 바탕색 코드로 본다 (latte base #eff1f5, mocha base #1e1e2e)
-sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
 LATTE='48;2;239;241;245'; MOCHA='48;2;30;30;46'
 printf "$KO"'[ui]\ntheme = "catppuccin-latte"\nicons = "nerd"\n' > "$PORCHR_CONFIG"
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
@@ -2352,7 +2353,6 @@ export PORCHR_STATE_DIR="$TMP/state-uf"; "$BIN" setup --permission-mode auto > /
 mkdir -p "$SANDBOX/uf-here"; UFDIR="$(cd "$SANDBOX/uf-here" && pwd -P)"
 # 이 장면만 돌려도 되게 (porchr-nvim 사본은 앞 장면 "porchr-nvim"이 만든다)
 [ -d "$TMP/nvim-copy" ] || cp -r "$NVIM" "$TMP/nvim-copy"
-sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
 UF1="$("$BIN" new --cwd "$UFDIR")"
 ui "$UF1" --plugin "'$TMP/nvim-copy'"
 "${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1
@@ -2645,7 +2645,6 @@ pass "고장 난 플러그인 하나: 알리고 그것만 빼고 (키·옵션·�
 
 # --- 버튼: 마우스는 기본으로 켠다 (porchr.opt.mouse). 시험 플러그인 clock의 떠 있는 창: 조각의 click이 등록한 동작
 #     (porchr.action.register "clock.press")·Lua 함수를 부른다. 이름표 default(먼저 정한 빨강 그대로), porchr.system의 글, porchr.style() ---
-sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
 # 화면 글 $1(그대로 맞대기)이 처음 보이는 칸을 마우스 왼쪽 단추로 누르고 뗀다 (SGR 1006: 줄·칸은 1부터, 넓은 글자는 두 칸)
 click_text() {
   local row col
@@ -2888,7 +2887,6 @@ pass "엔진 창 틀: 입력창·대화 창 틀은 플러그인이, 입력창 �
 "$BIN" stop > /dev/null
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl" PORCHR_FAKE_DELAY=0.002
-settle() { sleep 0.4; }
 ASK_ESC=$'\e'
 # 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나
 ask_colored() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | grep -- "$1" | head -1 | grep -qE "${ASK_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
@@ -3437,7 +3435,6 @@ for _ in $(seq 1 15); do [ "$(count "✗")" -ge 20 ] && break; sleep 0.1; done
 [ "$(count "✗")" -ge 20 ] || fail "지우는 중인 줄은 바로 지우기 아이콘 (1.5초 안에): $(count "✗")줄"
 # 터미널 테마의 red·dark-gray는 256색 번호로 나온다 (38;5;1·38;5;8)
 del_red() { sgr | grep -qE $'\e''\[([0-9]+;)*(31|91|38;5;1|38;5;9)(;[0-9]+)*m✗'; }
-sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
 del_red || fail "지우기 아이콘은 빨강 (TreeDeleting, terminal 테마)"
 sgr | grep "✗" | head -1 | grep -qE $'✗.*\e''\[([0-9]+;)*(90|38;5;8)(;[0-9]+)*m' || fail "지우는 중인 세션 이름은 흐리게 (Dim)"
 on_header "$KEEP" || fail "보던 세션은 그대로"
