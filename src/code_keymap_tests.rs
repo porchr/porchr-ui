@@ -109,8 +109,8 @@ fn ctrl_o_transcript_and_the_ctrl_x_group() {
     t.press("<C-x>ㄴ");
     assert!(t.st.panels.borrow().win(WinName::intern("session_pick")).is_some(), "한글 상태 Ctrl+X ㄴ = Ctrl+X s");
     t.press("<Esc>");
-    t.press("<C-x>ㅎ");
-    assert_eq!(t.st.input.text(), "zㅎ", "묶음에 없으면 그 키는 혼자 다시 (입력창에서는 한글 그대로)");
+    t.press("<C-x>ㅡ");
+    assert_eq!(t.st.input.text(), "zㅡ", "묶음에 없으면 그 키는 혼자 다시 (입력창에서는 한글 그대로)");
 }
 
 /// 작업 과정(porchr#62)은 normal 조작에서도 같은 블록 키: 대화 창 ←(block.close)는 이미 접힌 블록이면 그 작업 과정을 한 줄로 접고, 그 줄의

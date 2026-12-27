@@ -317,7 +317,7 @@ fn versions_show_when_there_are_no_aliases() {
 }
 
 fn agent(found: Option<bool>, login: Option<bool>) -> porchr_proto::rpc::AgentStatus {
-    porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: Some("2.1.335".into()), login, login_checked: login.is_some() }
+    porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: Some("2.1.335".into()), login, login_checked: login.is_some(), display_name: None, permission_modes: vec![] }
 }
 
 /// 로그인 안 됨이면 창 전체가 로그인 안내 (거르기 줄 없이, 치는 글자·화살표·Tab은 아무것도 하지 않는다). 열 때 코어에 로그인을 다시 묻고,
@@ -325,7 +325,7 @@ fn agent(found: Option<bool>, login: Option<bool>) -> porchr_proto::rpc::AgentSt
 #[test]
 fn logged_out_turns_the_window_into_a_login_guide() {
     let mut st = idle(None);
-    st.agents.set_all(vec![agent(Some(true), Some(false))]);
+    st.agents.set_all(vec![agent(Some(true), Some(false))], None, "claude");
     let mut t = T::new(false, None, st);
     t.st.focus = WinName::INPUT;
     t.st.input_set("/model sonnet", None);
@@ -343,11 +343,11 @@ fn logged_out_turns_the_window_into_a_login_guide() {
     let cb = e.iter().chain(t.effects.iter()).find_map(|x| match x { Effect::Fetch { id, .. } => Some(*id), _ => None });
     assert!(cb.is_none(), "다시 묻지 않는다");
     // 그사이 로그인했다 (agents.changed): 받은 인자 그대로 목록 (sonnet에 커서)
-    t.st.agents.update(agent(Some(true), Some(true)));
+    t.st.agents.update(agent(Some(true), Some(true)), "claude");
     let scr = t.frame();
     assert!(scr.contains("❯ Sonnet 5.5") && scr.contains("거르기 › ") && !scr.contains("로그인하지 않았다"), "목록으로: {scr}");
     // 다시 로그인 안 됨: Enter는 닫고 로그인
-    t.st.agents.update(agent(Some(true), Some(false)));
+    t.st.agents.update(agent(Some(true), Some(false)), "claude");
     let scr = t.frame();
     assert!(scr.contains("Claude Code에 로그인하지 않았다") && !scr.contains("로그인을 다시 보는 중…"), "{scr}");
     assert!(!t.effects.iter().any(|x| matches!(x, Effect::Fetch { .. })), "상태가 바뀌어 다시 열 때는 다시 묻지 않는다: {:?}", t.effects);
@@ -360,7 +360,7 @@ fn logged_out_turns_the_window_into_a_login_guide() {
 #[test]
 fn login_guide_with_nvim_keys_and_check_answer() {
     let mut st = idle(None);
-    st.agents.set_all(vec![agent(Some(true), Some(false))]);
+    st.agents.set_all(vec![agent(Some(true), Some(false))], None, "claude");
     let mut t = T::new(true, None, st);
     let e = t.run("session.spec");
     let id = e.iter().find_map(|x| match x { Effect::Fetch { name, id, .. } if name == "agent_check" => Some(*id), _ => None }).expect("다시 묻는다");
@@ -379,7 +379,7 @@ fn login_guide_with_nvim_keys_and_check_answer() {
 #[test]
 fn missing_cli_guide_and_unknown_status_keeps_the_list() {
     let mut st = idle(None);
-    st.agents.set_all(vec![porchr_proto::rpc::AgentStatus { command: "/opt/x/claude".into(), ..agent(Some(false), Some(false)) }]);
+    st.agents.set_all(vec![porchr_proto::rpc::AgentStatus { command: "/opt/x/claude".into(), ..agent(Some(false), Some(false)) }], None, "claude");
     let mut t = T::new(false, None, st);
     let e = t.run("session.spec");
     assert!(!e.iter().any(|x| matches!(x, Effect::Fetch { .. })), "찾지 못함은 다시 묻지 않는다: {e:?}");
@@ -389,7 +389,7 @@ fn missing_cli_guide_and_unknown_status_keeps_the_list() {
     let e = t.press("<CR>");
     assert!(!e.iter().any(|x| matches!(x, Effect::AgentLogin { .. })) && !t.frame().contains("┌ 모델·effort "), "닫기만: {e:?}");
     // 모름 (확인 전, 옛 코어): 목록
-    t.st.agents.set_all(vec![agent(None, None)]);
+    t.st.agents.set_all(vec![agent(None, None)], None, "claude");
     t.run("session.spec");
     assert!(t.frame().contains("❯ Default (recommended)"), "{}", t.frame());
 }
@@ -512,7 +512,7 @@ fn pinned_and_agent_status_stay_after_a_session_switch() {
     assert!(scr.contains("│ Pinned ") && scr.contains("  코딩용 "), "세션을 바꿔도 Pinned 영역: {scr}");
     t.press("<Esc>");
     // 에이전트 상태도 따라간다: 로그인 안 됨이면 바꾼 세션에서도 로그인 안내
-    t.st.agents.set_all(vec![agent(Some(true), Some(false))]);
+    t.st.agents.set_all(vec![agent(Some(true), Some(false))], None, "claude");
     let back = t.st.sessions.get("s").unwrap().clone();
     t.h.before_switch(&mut t.st);
     t.st = t.st.for_session(&back);
@@ -679,4 +679,39 @@ fn pinned_changes_redraw_with_the_cursor_on_the_same_row() {
     t.st.pinned.clear();
     let scr = t.frame();
     assert!(!scr.contains("Pinned") && !scr.contains("코딩용") && scr.contains("┌ 모델·effort "), "비면 영역이 없다: {scr}");
+}
+
+/// Grok 세션: 머리 줄과 고를 권한 모드는 코어가 알린 그 에이전트의 것 (manual → auto → bypass), 로그인 안내도 그 에이전트의 이름과 명령
+#[test]
+fn another_agent_brings_its_own_name_and_permission_modes() {
+    let grok = |login| porchr_proto::rpc::AgentStatus {
+        agent: "grok".into(),
+        command: "grok".into(),
+        display_name: Some("Grok".into()),
+        permission_modes: ["manual", "auto", "bypassPermissions"].map(String::from).to_vec(),
+        ..agent(Some(true), Some(login))
+    };
+    let mut st = idle(None);
+    st.sessions.set_all(vec![porchr_proto::SessionInfo { agent: "grok".into(), ..info("s", SessionState::Idle, 1, 1) }]);
+    st.transcript.models = vec![AgentModel { resolved_model: None, ..model("grok-4.7", "Grok 4.7", "Latest", &["low", "high"]) }];
+    st.agents.set_all(vec![grok(true)], None, "grok");
+    let mut t = T::new(false, None, st);
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("│ Grok ") && scr.contains("❯ Grok 4.7") && !scr.contains("판 "), "{scr}");
+    let mut seen = vec![];
+    for _ in 0..3 {
+        t.press("<Tab>");
+        let scr = t.frame();
+        seen.push(["→ ⏵⏵ auto", "→ ⏵⏵ bypass", "acceptEdits", "plan"].into_iter().filter(|m| scr.contains(m)).collect::<Vec<_>>());
+    }
+    assert_eq!(seen, [vec!["→ ⏵⏵ auto"], vec!["→ ⏵⏵ bypass"], vec![]], "한 바퀴 돌아 manual");
+    t.press("<Tab>");
+    assert_eq!(spec_set(&t.press("<CR>")).expect("보낸다").2.as_deref(), Some("auto"));
+    t.st.agents.update(grok(false), "grok");
+    t.press("<Esc>");
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("Grok에 로그인하지 않았다") && scr.contains("셸에서: porchr login --agent grok"), "{scr}");
+    assert!(t.press("<CR>").iter().any(|x| matches!(x, Effect::AgentLogin { agent } if agent == "grok")));
 }

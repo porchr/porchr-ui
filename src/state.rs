@@ -109,6 +109,8 @@ pub enum Effect {
     Cancel,
     /// 새 세션을 만들고 그리로 간다. 폴더가 없으면 지금 세션의 폴더
     NewSession(Option<String>),
+    /// 고른 에이전트로 새 세션 (`session.new`의 `agent`)
+    NewAgentSession { agent: String, cwd: Option<String> },
     /// 이 porchr-ui를 켤 때 읽은 ui-snapshot을 되살린다 (porchr#79, snapshot.rs): 탭·window 나눔·buffer 목록·트리 열림·지금 탭과 window. 묻지 않는다
     RestoreSnapshot,
     /// 이 main 아래에 sub 세션을 만들고 그리로 간다. 권한 모드는 코어가 부모 것으로 정한다
@@ -832,9 +834,9 @@ impl UiState {
         Ok(())
     }
 
-    /// `agent.login`이 로그인할 에이전트: 지금 세션의 에이전트 (세션 목록에 아직 없으면 claude)
+    /// 지금 세션의 에이전트, 세션이 없으면(목록에 아직 없어도) 기본 에이전트. `agent.login`이 로그인할 에이전트이기도 하다
     pub(crate) fn login_agent(&self) -> String {
-        self.sessions.get(&self.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into())
+        self.sessions.get(&self.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| self.agents.default_agent().to_string())
     }
 
     /// `input.paste_image`: 입력창에 있을 때만 뒤에서 클립보드를 읽는다
@@ -3182,13 +3184,13 @@ mod tests {
     #[test]
     fn agents_and_pinned_follow_session_switch() {
         let mut s = fresh();
-        let status = porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found: Some(true), version: Some("2.1.335".into()), login: Some(false), login_checked: true };
-        assert_eq!(s.agents.set_all(vec![status.clone()]).len(), 1, "로그인 안 됨을 한 번 알린다");
+        let status = porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found: Some(true), version: Some("2.1.335".into()), login: Some(false), login_checked: true, display_name: None, permission_modes: vec![] };
+        assert_eq!(s.agents.set_all(vec![status.clone()], None, "claude").len(), 1, "로그인 안 됨을 한 번 알린다");
         s.pinned = vec![porchr_proto::rpc::PinnedSpec { name: "코딩용".into(), agent: "claude".into(), model: Some("sonnet".into()), effort: None, permission_mode: None }];
         let mut st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
         assert_eq!(st.pinned.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["코딩용"]);
         assert_eq!(st.agents.agents.get("claude").and_then(|a| a.login), Some(false));
-        assert!(st.agents.update(status).is_none(), "이미 알린 문제는 세션을 바꿔도 다시 알리지 않는다");
+        assert!(st.agents.update(status, "claude").is_none(), "이미 알린 문제는 세션을 바꿔도 다시 알리지 않는다");
         let w = st.for_welcome();
         assert_eq!((w.pinned.len(), w.agents.agents.len()), (1, 1), "welcome으로 가도 그대로");
     }

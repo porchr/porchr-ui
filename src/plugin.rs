@@ -3468,7 +3468,13 @@ impl PluginHost {
                 let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 Ok(st.tab_select(index).into_iter().collect())
             }
-            ("session.new", Some(a)) => Ok(vec![Effect::NewSession(a.get("cwd").and_then(|v| v.as_str()).map(String::from))]),
+            ("session.new", Some(a)) => {
+                let text = |k: &str| a.get(k).and_then(|v| v.as_str()).map(String::from);
+                Ok(vec![match text("agent") {
+                    Some(agent) => Effect::NewAgentSession { agent, cwd: text("cwd") },
+                    None => Effect::NewSession(text("cwd")),
+                }])
+            }
             // sub는 그 세션의 main 아래에 (sub를 주면 그 main: 한 단계), 폴더는 주지 않으면 main의 폴더
             ("session.new_sub", Some(a)) => {
                 let parent = st.main_of(&s("parent"));
@@ -6782,8 +6788,8 @@ error('x')
         let gs = |h: &PluginHost, n: &str| h.lua.globals().get::<String>(n).unwrap();
         h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
         assert_eq!(gs(&h, "AGENT"), "nil", "받기 전에는 없다");
-        let s = |found, login: Option<bool>| porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login, login_checked: login.is_some() };
-        let warn = st.agents.set_all(vec![s(None, Some(false))]);
+        let s = |found, login: Option<bool>| porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login, login_checked: login.is_some(), display_name: None, permission_modes: vec![] };
+        let warn = st.agents.set_all(vec![s(None, Some(false))], None, "claude");
         assert_eq!(warn.len(), 1, "지난번 로그인 안 됨도 붙을 때 알린다");
         h.push_state(&mut st);
         let _ = h.fire_ui(&mut st, TEST_SCREEN);
@@ -6792,7 +6798,7 @@ error('x')
         assert_eq!(g(&h, "AG"), 2, "바뀌지 않으면 부르지 않는다");
         h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
         assert_eq!(gs(&h, "AGENT"), "claude|nil|nil|false");
-        assert!(st.agents.update(porchr_proto::rpc::AgentStatus { version: Some("2.1.335".into()), ..s(Some(true), Some(true)) }).is_none());
+        assert!(st.agents.update(porchr_proto::rpc::AgentStatus { version: Some("2.1.335".into()), ..s(Some(true), Some(true)) }, "claude").is_none());
         h.push_state(&mut st);
         h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
         assert_eq!(gs(&h, "AGENT"), "claude|true|2.1.335|true");

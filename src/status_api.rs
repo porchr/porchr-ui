@@ -23,7 +23,7 @@ fn limits(r: &RateLimit, ts: u64) -> Value {
 pub fn status(st: &UiState) -> Value {
     let s = &st.transcript.status;
     let me = st.sessions.get(&st.session_id);
-    let agent = me.map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into());
+    let agent = st.login_agent();
     // 턴 진행: 몇 초째, 받은 글자 수(코어 알림 session.turn_progress), 하는 일(도는 도구가 있으면 tool, 쓰는 중인 답 글이면 writing, 그 밖은 thinking)
     let turn = st.in_turn().then(|| {
         let tool = st.running_tool();

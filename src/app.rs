@@ -484,7 +484,8 @@ impl App {
     pub async fn load_agents(&mut self) {
         match self.client.call_as::<_, porchr_proto::rpc::AgentsResult>(method::AGENTS_GET, json!({})).await {
             Ok(r) => {
-                for (s, p) in self.state.agents.set_all(r.agents) {
+                let current = self.state.login_agent();
+                for (s, p) in self.state.agents.set_all(r.agents, r.default_agent, &current) {
                     self.warn_agent(&s, p);
                 }
             }
@@ -505,7 +506,7 @@ impl App {
 
     /// 에이전트 CLI에 사용자가 할 일이 있다 (오른쪽 위 주의 알림). 모델 창이 같은 안내를 창 전체로 보인다
     fn warn_agent(&mut self, s: &porchr_proto::rpc::AgentStatus, p: crate::agents::Problem) {
-        let name = crate::usage::agent_label(&s.agent);
+        let name = self.state.agents.label(&s.agent);
         match p {
             crate::agents::Problem::Missing => self.state.warn(t!("app.agent_missing", name = name, command = s.command)),
             crate::agents::Problem::LoggedOut => {
@@ -1055,15 +1056,11 @@ impl App {
         list.into_iter().find(|i| i.session_id == session_id).ok_or_else(|| anyhow::anyhow!(t!("app.no_session", id = session_id)))
     }
 
-    pub async fn create(client: &MuxClient, cwd: &str, permission_mode: Option<String>) -> Result<String> {
-        Self::create_in(client, cwd, permission_mode, None).await
-    }
-
     /// `parent`가 있으면 그 main의 sub로. sub의 권한 모드는 코어가 부모 것으로 정한다 (모드를 주면 부모와 같아야 한다)
-    pub async fn create_in(client: &MuxClient, cwd: &str, permission_mode: Option<String>, parent: Option<String>) -> Result<String> {
+    pub async fn create_in(client: &MuxClient, agent: &str, cwd: &str, permission_mode: Option<String>, parent: Option<String>) -> Result<String> {
         let r: CreateResult = client
             .call_as(method::SESSION_CREATE, CreateParams {
-                    agent: "claude".into(),
+                    agent: agent.into(),
                     cwd: cwd.into(),
                     permission_mode,
                     parent_session_id: parent,
@@ -1158,7 +1155,7 @@ impl App {
     pub async fn load_setup(&mut self, auto: bool, by_user: bool) {
         match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
             Ok(r) => {
-                if auto && r.keymap.is_none() && r.agents.iter().any(|a| a.needs_choice) {
+                if auto && r.keymap.is_none() && self.asks_at_start(&r).is_some() {
                     if let Some(page) = self.keymap_page(None, true).filter(|p| p.choices.len() >= 2 && p.forced.is_none()) {
                         self.state.setup_show_keymap(page, auto, by_user);
                         return;
@@ -1170,8 +1167,33 @@ impl App {
         }
     }
 
+    /// 켤 때 권한 모드를 물을 에이전트: 답도 설정 파일 값도 없는 기본 에이전트. 다른 에이전트의 것은 그 에이전트의 세션을 처음 열 때 묻는다
+    fn asks_at_start<'a>(&self, r: &'a porchr_proto::SetupResult) -> Option<&'a porchr_proto::AgentSetup> {
+        r.agent(self.state.agents.default_agent()).filter(|a| a.needs_choice)
+    }
+
+    /// 새 세션을 열었다: 그 에이전트의 권한 모드를 아직 고르지 않았으면 묻는다 (첫 글을 보낼 때 정해진다). 이미 창이 떠 있으면 그대로
+    async fn ask_new_agent(&mut self, agent: &str) {
+        if self.state.setup.open || self.new_session_mode.is_some() {
+            return;
+        }
+        match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
+            Ok(r) => {
+                if let Some(a) = r.agent(agent).filter(|a| a.needs_choice) {
+                    self.state.setup_show(a.clone(), true, true);
+                }
+            }
+            Err(e) => self.state.error(t!("app.setup_open_failed", error = format!("{e:#}"))),
+        }
+    }
+
     fn show_permission_page(&mut self, r: porchr_proto::SetupResult, auto: bool, by_user: bool) {
-        let pick = if auto { r.agents.into_iter().find(|a| a.needs_choice) } else { r.agents.into_iter().next() };
+        let pick = if auto {
+            self.asks_at_start(&r).cloned()
+        } else {
+            let current = self.state.login_agent();
+            r.agent(&current).or(r.agents.first()).cloned()
+        };
         if let Some(a) = pick {
             self.state.setup_show(a, auto, by_user);
         }
@@ -1182,7 +1204,7 @@ impl App {
     async fn load_setup_permission(&mut self) {
         match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
             Ok(r) => {
-                if let Some(a) = r.agents.into_iter().find(|a| a.needs_choice) {
+                if let Some(a) = self.asks_at_start(&r).cloned() {
                     self.state.setup_show_chained(a);
                 }
             }
@@ -1264,7 +1286,8 @@ impl App {
         // 에이전트 CLI 상태: 모든 연결에 온다 (코어가 뜰 때 한 확인이 끝났다, 세션의 CLI가 로그인 안 됨을 알렸다, 띄우지 못했다)
         if n.method == notify::AGENTS_CHANGED {
             if let Ok(s) = serde_json::from_value::<porchr_proto::rpc::AgentStatus>(n.params) {
-                if let Some((s, p)) = self.state.agents.update(s) {
+                let current = self.state.login_agent();
+                if let Some((s, p)) = self.state.agents.update(s, &current) {
                     self.warn_agent(&s, p);
                 }
             }
@@ -1639,12 +1662,16 @@ impl App {
             // 위에서 했다 (끊겨 있어도 먼저)
             Effect::RestoreSnapshot => {}
             Effect::NewSession(cwd) => {
-                if let Err(e) = self.switch_to_new_session(cwd, None).await {
+                if let Err(e) = self.switch_to_new_session(cwd, None, None).await {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
                 }
             }
+            Effect::NewAgentSession { agent, cwd } => match self.switch_to_new_session(cwd, None, Some(agent.clone())).await {
+                Ok(()) => self.ask_new_agent(&agent).await,
+                Err(e) => self.state.error(t!("app.new_session_failed", error = format!("{e:#}"))),
+            },
             Effect::NewSubSession { parent, cwd } => {
-                if let Err(e) = self.switch_to_new_session(Some(cwd), Some(parent)).await {
+                if let Err(e) = self.switch_to_new_session(Some(cwd), Some(parent), None).await {
                     self.state.error(t!("app.new_sub_failed", error = format!("{e:#}")));
                 }
             }
@@ -1897,12 +1924,16 @@ impl App {
         });
     }
 
-    async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>) -> Result<()> {
+    /// `agent`: 고른 에이전트. 고르지 않았으면 sub는 그 main의 에이전트, 아니면 기본 에이전트
+    async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>, agent: Option<String>) -> Result<()> {
         let old = self.state.session_id.clone();
         let cwd = cwd.unwrap_or_else(|| self.state.cwd.clone());
         // sub는 부모의 권한 모드를 따른다: `--permission-mode`로 띄운 porchr-ui의 모드를 넘기지 않는다
         let mode = if parent.is_some() { None } else { self.new_session_mode.clone() };
-        let id = Self::create_in(&self.client, &cwd, mode, parent).await?;
+        let agent = agent
+            .or_else(|| self.state.sessions.get(parent.as_deref()?).map(|p| p.agent.clone()))
+            .unwrap_or_else(|| self.state.agents.default_agent().to_string());
+        let id = Self::create_in(&self.client, &agent, &cwd, mode, parent).await?;
         self.attach(&id).await?;
         // 화면이 바뀌니 기록만 (세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
         self.state.log(t!("app.new_session", id = short_id(&id), old = short_id(&old)));
@@ -2117,7 +2148,8 @@ impl App {
     /// 같이 간다 (`/clear` 따라가기와 같다). 보내는 것은 부른 쪽
     async fn start_from_welcome(&mut self) -> Result<()> {
         let cwd = self.state.launch_cwd.clone().unwrap_or_else(|| self.state.cwd.clone());
-        let id = Self::create(&self.client, &cwd, self.new_session_mode.clone()).await?;
+        let agent = self.state.agents.default_agent().to_string();
+        let id = Self::create_in(&self.client, &agent, &cwd, self.new_session_mode.clone(), None).await?;
         let input = std::mem::take(&mut self.state.input);
         let marks = std::mem::take(&mut self.state.input_marks);
         let browse = self.state.browse.take();

@@ -615,3 +615,39 @@ fn setup_window_lists_three_without_a_choice_and_shows_the_agent_warning() {
     assert!(scr.contains("나중에 바꾸기: <leader>ap · porchr setup"), "{scr}");
     assert_eq!(t.press("1<CR>"), vec![Effect::SetupSet("claude".into(), "manual".into())], "nvim 모양에서도 숫자는 고르기 (숫자 접두가 아니다)");
 }
+
+/// 에이전트 골라 새 세션 (`session.new_agent`): 기본 에이전트가 맨 위, 커서는 그다음 줄, 줄에 판과 상태. Enter는 그 에이전트로 새 세션,
+/// 찾지 못한 CLI면 열지 않고 알린다. 조작 플러그인의 키로도 뜬다. 옛 코어면 목록이 없다고
+#[test]
+fn a_new_session_with_a_picked_agent() {
+    let status = |agent: &str, name: &str, found, login| porchr_proto::rpc::AgentStatus {
+        agent: agent.into(),
+        command: agent.into(),
+        found: Some(found),
+        version: Some("1.0.116".into()),
+        login,
+        login_checked: true,
+        display_name: Some(name.into()),
+        permission_modes: vec![],
+    };
+    let state = |found| {
+        let mut st = UiState::new("a".into(), "/w".into(), None);
+        st.sessions.set_all(vec![info("a", Idle, 1, 1)]);
+        st.agents.set_all(vec![status("claude", "Claude Code", true, Some(true)), status("grok", "Grok", found, Some(false))], None, "claude");
+        st
+    };
+    let mut t = T::new(true, None, state(true));
+    t.press("<Space>fA");
+    let scr = t.frame();
+    assert!(scr.contains("새 세션 · 에이전트 고르기"), "{scr}");
+    assert!(scr.contains("Claude Code") && scr.contains("1.0.116 · 기본") && scr.contains("1.0.116 · 로그인 안 됨"), "{scr}");
+    assert!(scr.lines().any(|l| l.contains("❯ ") && l.contains("Grok")), "커서는 기본이 아닌 첫 줄: {scr}");
+    assert_eq!(t.press("<CR>"), vec![Effect::NewAgentSession { agent: "grok".into(), cwd: None }]);
+    let mut t = T::new(false, None, state(false));
+    t.run("session.new_agent");
+    assert!(t.press("<CR>").is_empty());
+    assert!(t.st.history.last().unwrap().msg.contains("Grok(grok)를 찾지 못했다"), "{:?}", t.st.history.last());
+    let mut t = T::new(false, None, UiState::new("a".into(), "/w".into(), None));
+    t.run("session.new_agent");
+    assert!(t.frame().contains("에이전트 목록을 받지 못했다"));
+}

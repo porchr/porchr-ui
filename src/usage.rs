@@ -70,10 +70,11 @@ pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// 에이전트 이름의 보이는 글
+/// 에이전트 이름의 보이는 글 (코어가 알린 이름은 [`crate::agents::Agents::label`])
 pub(crate) fn agent_label(agent: &str) -> String {
     match agent {
         "claude" => "Claude Code".into(),
+        "grok" => "Grok".into(),
         other => other.to_string(),
     }
 }
