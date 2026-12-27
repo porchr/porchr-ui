@@ -3,7 +3,7 @@ _version: 2
 # 처음 실행 창 (권한 모드). bypass 경고 원문은 코어가 준 Claude Code 글이라 여기 없다
 view.setup_question:
   en: "Which permission mode should %{agent} start in?"
-  ko: "%{agent}를 어떤 권한 모드로 띄울까"
+  ko: "%{agent} 어떤 권한 모드로 띄울까"
 view.setup_intro:
   en: "porchr passes it to %{agent} as --permission-mode. %{agent}'s settings files are not changed"
   ko: "porchr가 띄우는 %{agent}에 --permission-mode로 넘긴다. %{agent} 설정 파일은 고치지 않는다"
@@ -294,6 +294,9 @@ view.waiting:
 view.decision_rejected:
   en: "→ Rejected (%{who})%{why}"
   ko: "→ 거절 (%{who})%{why}"
+view.reason_not_sent:
+  en: "%{cli} takes no text with a rejection: this did not reach it. Send it as your next message"
+  ko: "거절에 글을 실을 수 없어 %{cli}에는 가지 않았다. 이어서 말하려면 다음 글로 보낸다"
 view.decision_closed:
   en: "→ Closed (%{who})%{why}"
   ko: "→ 닫힘 (%{who})%{why}"

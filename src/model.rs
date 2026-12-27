@@ -596,6 +596,8 @@ pub struct PermissionItem {
     pub option_id: Option<String>,
     pub by: Option<String>,
     pub message: Option<String>,
+    /// 거절하며 쓴 말이 에이전트에 가지 않았다 (`sentMessage`가 없다: 거절에 글을 실을 길이 없는 에이전트)
+    pub unsent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1349,6 +1351,7 @@ impl Transcript {
                     option_id: None,
                     by: None,
                     message: None,
+                    unsent: false,
                 }));
                 self.pending.push(Ask::Permission(request));
             }
@@ -1374,6 +1377,7 @@ impl Transcript {
                     p.option_id = r.option_id.clone();
                     p.by = Some(r.by.clone());
                     p.message = r.message.clone();
+                    p.unsent = r.decision == porchr_proto::Decision::Deny && r.message.is_some() && r.sent_message.is_none();
                 }
                 self.pending.retain(|p| p.request_id() != r.request_id);
             }

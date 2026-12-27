@@ -89,6 +89,8 @@ CORE_KEEP='[core]\non_ui_quit = "keep"\n'
 KO='lang = "ko"\n'"$CORE_KEEP"
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
+# 코어가 뜰 때의 grok 확인이 사용자의 grok을 띄우지 않게 (grok은 e2e_grok.sh가 본다)
+export PORCHR_GROK_BIN=/no-such-dir/grok
 # HOME은 빈 시험 폴더로: 코어는 claude를 이어 가기 전에 Claude Code 기록(claude가 보는 HOME/.claude)에 그 대화가 있는지, 다른 곳에서
 # 열려 있는지 본다 (이어받기·fork). 진짜 ~/.claude를 읽으면 가짜 세션은 기록이 없어 이어 가지 못한다 (기록 폴더가 없으면 "모름"으로 띄운다)
 export HOME="$TMP/home"; mkdir -p "$HOME"
@@ -5836,6 +5838,90 @@ pass "normal 조작: n은 welcome (입력창에 바로 쓴다)"
 keys C-c; keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal welcome)"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
+
+# --- 다른 에이전트 (porchr#87): <leader>fA로 에이전트를 골라 새 세션을 연다 (<leader>fn은 기본 에이전트로 바로). 그 에이전트의 권한 모드를 아직
+#     고르지 않았으면 처음 실행 창이 그때 뜬다 (켤 때는 기본 에이전트만 묻는다). 권한 요청은 "이번만 허용"이 맨 앞이고, 거절에 글을 실을 수 없는
+#     에이전트면 그 글이 가지 않았다고 보인다. Shift+Tab은 프로세스를 닫고 다음 글이 고른 모드로 이어 띄운다. 모델 창의 이름·권한 모드도 그
+#     에이전트의 것이다. sub는 그 main과 같은 에이전트 ---
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
+"$BIN" stop > /dev/null 2>&1 || true
+export PORCHR_SOCKET="$TMP/core-agents.sock" PORCHR_STATE_DIR="$TMP/state-agents" PORCHR_GROK_BIN="$CORE/tests/fake_grok.py" FAKE_GROK_DIR="$TMP/fake-grok"
+printf "$KO" > "$PORCHR_CONFIG"
+AGD="$TMP/agents-work"; mkdir -p "$AGD" "$FAKE_GROK_DIR"; answered
+SG="$("$BIN" new --cwd "$AGD")"
+"${TM[@]}" new-session -d -s ui -x 120 -y 36 "exec bash --noprofile --norc"
+ui "$SG" --plugin "'$NVIM'"
+wait_for "┌ 입력" || fail "켜기"
+sleep 0.5; has "처음 실행" && fail "켤 때 다른 에이전트의 권한 모드는 묻지 않는다"
+keys Escape; keys Space; text "fA"
+wait_for "새 세션 · 에이전트 고르기" || fail "에이전트 고르기 창"
+wait_for "Claude Code .*기본" || fail "기본 에이전트"
+wait_for "❯ Grok .*1.0.116" || fail "커서는 기본이 아닌 첫 줄, 판"
+keys Enter
+wait_for "grok을 어떤 권한 모드로 띄울까" || fail "그 에이전트의 처음 실행 창"
+has "Always approve grants all permissions" || fail "그 에이전트의 경고"
+text "1"; keys Enter; wait_for_gone "처음 실행" || fail "답하면 닫힌다"
+[ "$(python3 -I -c 'import json,sys; a=json.load(open(sys.argv[1]))["agents"]; print(a["grok"]["permissionMode"], "claude" in a)' "$PORCHR_STATE_DIR/setup.json")" = "manual True" ] || fail "답은 에이전트마다: $(cat "$PORCHR_STATE_DIR/setup.json")"
+"$BIN" ls | grep -c grok > /dev/null || fail "grok 세션: $("$BIN" ls)"
+text "i"; text "tool"; keys Enter
+wait_for "❯ 1. allow once" || fail "이번만 허용이 맨 앞"
+has "2. always allow" || fail "그다음이 늘 허용"
+has "Grok 4.7" && has "manual" || fail "머리줄의 모델·권한 모드"
+sleep 0.6; text "4"; wait_for "거절 이유" || fail "거절하고 할 말 쓰기"
+text "다른 길로"; keys Enter
+wait_for "→ 거절 (porchr-ui) 다른 길로" || fail "거절"
+wait_for "Grok에는 가지 않았다" || fail "거절에 쓴 글이 가지 않은 것을 알린다"
+pass "에이전트 골라 새 세션: 그 에이전트의 처음 실행 창, 권한 요청의 차례, 가지 않은 거절 글"
+wait_for "· idle" || fail "턴이 끝났다"
+keys Escape; keys BTab; wait_for "⏵⏵ auto" || fail "Shift+Tab: auto"
+text "i"; text "tool"; keys Enter; wait_for "했다" || fail "auto로 이어 띄운다"
+keys Escape; wait_for "· idle" || fail "auto 턴이 끝났다"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "모델 창"
+has "│ Grok " && has "Grok 4.6" || fail "그 에이전트의 이름과 모델"
+keys Tab; has "→ ⏵⏵ bypass" || fail "그 에이전트의 권한 모드 (auto 다음은 bypass)"
+keys Tab; has "→ ⏸ manual" || fail "한 바퀴"
+keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "┌ 모델·effort" || fail "모델 창 닫기"; }
+pass "Shift+Tab으로 바꾼 모드로 이어 띄우기, 모델 창의 이름·모델·권한 모드"
+N_GROK="$("$BIN" ls | grep -c grok)"
+keys Space; text "fs"; sleep 0.8
+[ "$("$BIN" ls | grep -c grok)" = "$((N_GROK + 1))" ] || fail "sub는 그 main과 같은 에이전트: $("$BIN" ls)"
+keys Space; text "fn"; sleep 0.8
+[ "$("$BIN" ls | grep -c grok)" = "$((N_GROK + 1))" ] || fail "새 세션은 기본 에이전트로: $("$BIN" ls)"
+pass "sub는 그 main의 에이전트, <leader>fn은 기본 에이전트"
+# 다른 곳에서 만든 세션을 열어도 묻는다 (권한 모드 없이 그 CLI 자기 설정대로 뜨지 않게). Esc로 닫으면 세션을 옮길 때마다 다시 묻지는 않는다
+"$BIN" stop > /dev/null; python3 -I - "$PORCHR_STATE_DIR/setup.json" <<'PY'
+import json, sys
+p = sys.argv[1]; v = json.load(open(p)); del v["agents"]["grok"]; json.dump(v, open(p, "w"))
+PY
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
+SG2="$("$BIN" new --cwd "$AGD" --agent grok)"; "$BIN" rename "$SG2" 밖에서만든것 > /dev/null
+"${TM[@]}" new-session -d -s ui -x 120 -y 36 "exec bash --noprofile --norc"
+ui "$SG" --plugin "'$NVIM'"
+wait_for "┌ 입력" || fail "다시 켜기"
+sleep 0.5; has "처음 실행" && fail "기본 에이전트의 세션으로 켜면 묻지 않는다"
+pick_outside() { keys Escape; keys Space Space; wait_for "세션 고르기" || fail "세션 고르기"; text "밖에서"; sleep 0.3; keys Enter; }
+pick_outside; wait_for "grok을 어떤 권한 모드로 띄울까" || fail "밖에서 만든 세션을 열 때 묻는다"
+keys Escape; wait_for_gone "처음 실행" || fail "Esc"
+keys Space; text "fn"; sleep 0.8; pick_outside; wait_for "$(cut -c1-8 <<<"$SG2")" || fail "다시 그 세션으로"
+sleep 0.5; has "처음 실행" && fail "Esc 뒤에는 옮길 때마다 묻지 않는다"
+pass "밖에서 만든 다른 에이전트의 세션을 열 때도 권한 모드를 묻는다 (Esc면 한 번만)"
+# 켤 때 다른 창(기본 에이전트의 처음 실행 창)이 먼저 떠서 묻지 못했으면 글을 보내기 전에 묻는다. 글은 입력창에 남고 보내지 않았다
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (다른 에이전트)"
+"$BIN" stop > /dev/null; mv "$PORCHR_STATE_DIR/setup.json" "$TMP/setup-keep.json"
+ui "$SG2" --plugin "'$NVIM'"
+wait_for "claude를 어떤 권한 모드로 띄울까" || fail "기본 에이전트의 창이 먼저"
+sleep 0.4; keys Escape; wait_for_gone "처음 실행" || fail "Esc (기본 에이전트)"
+keys Escape; text "i"; text "say 아직안된다"; keys Enter
+wait_for "grok을 어떤 권한 모드로 띄울까" || fail "보내기 전에 묻는다"
+grep -q "아직안된다" "$FAKE_GROK_DIR/requests.jsonl" && fail "묻기 전에 보냈다"
+sleep 0.4; text "1"; keys Enter; wait_for_gone "처음 실행" || fail "답"
+has "say 아직안된다" || fail "글은 입력창에 남는다"
+keys Enter
+for _ in $(seq 1 60); do grep -q "아직안된다" "$FAKE_GROK_DIR/requests.jsonl" && break; sleep 0.1; done
+grep -q "아직안된다" "$FAKE_GROK_DIR/requests.jsonl" || fail "답한 뒤 다시 보낸 글이 간다"
+pass "권한 모드를 아직 묻지 못한 세션이면 글을 보내기 전에 묻고, 글은 입력창에 남는다"
+"$BIN" stop > /dev/null
+export PORCHR_GROK_BIN=/no-such-dir/grok
 
 UI_TMUX_PASSED=1
 echo "PASS"

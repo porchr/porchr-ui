@@ -69,9 +69,9 @@ pub fn list_json(r: &AgentSessionListResult) -> Value {
     json!({ "sessions": r.sessions.iter().map(entry_json).collect::<Vec<_>>(), "skipped": r.skipped, "unreadable": r.unreadable })
 }
 
-/// 지금 세션의 에이전트 (모르면 claude)
+/// 지금 세션의 에이전트 (모르면 기본 에이전트)
 fn current_agent(st: &UiState) -> String {
-    st.sessions.get(&st.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into())
+    st.login_agent()
 }
 
 /// 있어도 되는 글 칸 (없거나 nil이면 None)

@@ -309,6 +309,8 @@ async fn main() -> Result<()> {
     app.load_pinned().await;
     // 처음 실행 창: 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true, false).await;
+    // 다른 에이전트의 세션으로 켰으면 그 에이전트의 것도 (위에서 창이 떴으면 글을 보내기 전에)
+    app.ask_undecided().await;
 
     // 대화 창 링크의 OSC 8: [ui] hyperlinks, 기본 auto (터미널을 본다, hyperlink.rs)
     let links = match ui_config::hyperlinks(&paths.config) {

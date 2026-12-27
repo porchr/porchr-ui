@@ -264,6 +264,7 @@ const SCREEN_ACTIONS: &[&str] = &[
     "session.rename",
     "search.sessions",
     "session.new_folder",
+    "session.new_agent",
     "session.adopt",
     // 보낸 글 찾기 창 (porchr#26)
     "search.history",
