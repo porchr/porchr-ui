@@ -431,6 +431,8 @@ pub struct PluginHost {
     transcript_pad_top: u16,
     /// `porchr.opt.hide_work` (처음 띄울 때 작업 과정을 숨긴다, porchr#62)
     hide_work: bool,
+    /// `porchr.opt.scrollbar` (기본 true): 스크롤하는 동안 대화 창·canvas window에 스크롤바를 겹친다 (scrollbar.rs)
+    scrollbar: bool,
     /// `porchr.opt.buffer_follow = "append"`: `/clear`·흐름으로 이어진 새 세션이 옛 세션을 목록에 남긴다 (기본 "replace", porchr#46)
     buffer_follow_append: bool,
     /// `porchr.opt.buffer_subs` (기본 false): 에이전트가 띄운 sub를 부모 세션이 목록에 있는 탭에 넣는다 (porchr#46)
@@ -775,6 +777,7 @@ impl PluginHost {
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
         let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(DEFAULT_TRANSCRIPT_PAD_TOP).clamp(0, 3);
         let hide_work: bool = opt.get::<Option<bool>>("hide_work").ok().flatten().unwrap_or(false);
+        let scrollbar: bool = opt.get::<Option<bool>>("scrollbar").ok().flatten().unwrap_or(true);
         let buffer_follow_append = opt.get::<Option<String>>("buffer_follow").ok().flatten().is_some_and(|v| v == "append");
         let buffer_subs: bool = opt.get::<Option<bool>>("buffer_subs").ok().flatten().unwrap_or(false);
         let canvas_open = opt.get::<Option<String>>("canvas_open").ok().flatten().and_then(|v| crate::canvas::OpenMode::parse(&v)).unwrap_or_default();
@@ -879,6 +882,7 @@ impl PluginHost {
             shiftwidth,
             transcript_pad_top,
             hide_work,
+            scrollbar,
             buffer_follow_append,
             buffer_subs,
             canvas_open,
@@ -933,6 +937,7 @@ impl PluginHost {
         st.search_opts = self.search_opts;
         st.completion_opts = self.completion_opts;
         st.transcript_pad_top = self.transcript_pad_top;
+        st.scrollbar = self.scrollbar;
         st.buffer_follow_append = self.buffer_follow_append;
         st.buffer_subs = self.buffer_subs;
         st.canvas.open = self.canvas_open;
@@ -3633,6 +3638,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("timeoutlen", TIMEOUTLEN_MS)?;
     opt.set("transcript_padding_top", DEFAULT_TRANSCRIPT_PAD_TOP)?;
     opt.set("hide_work", false)?;
+    opt.set("scrollbar", true)?;
     opt.set("buffer_follow", "replace")?;
     opt.set("buffer_subs", false)?;
     opt.set("canvas_open", "notify")?;
@@ -6329,6 +6335,16 @@ error('x')
     fn tmux_pane_is_vim_option() {
         assert!(!plugin_src("").unwrap().tmux_pane_is_vim);
         assert!(plugin_src("porchr.opt.tmux_pane_is_vim = true").unwrap().tmux_pane_is_vim);
+    }
+
+    /// `porchr.opt.scrollbar`: 기본 켬, false면 끈다
+    #[test]
+    fn scrollbar_option() {
+        for (src, want) in [("", true), ("porchr.opt.scrollbar = false", false), ("porchr.opt.scrollbar = 3", true)] {
+            let mut st = UiState::new("s".into(), "/".into(), None);
+            plugin_src(src).unwrap().host.start(&mut st);
+            assert_eq!(st.scrollbar, want, "{src}");
+        }
     }
 
     /// `porchr.opt.mouselinks`: 기본 켬, false면 링크 칸 클릭을 열지 않는다 (porchr#37)

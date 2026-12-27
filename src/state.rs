@@ -356,6 +356,8 @@ pub struct UiState {
     /// 작업 과정(Work)을 숨기나 (`transcript.toggle_work`, porchr#62). 그 porchr-ui 전체: 세션을 바꿔도 그대로다.
     /// 플러그인 `porchr.opt.hide_work = true`면 켠 채로 시작한다
     pub hide_work: bool,
+    /// 플러그인 `porchr.opt.scrollbar` (기본 true): 스크롤하는 동안 스크롤바를 겹친다 (scrollbar.rs)
+    pub scrollbar: bool,
     /// `porchr.opt.buffer_follow = "append"`: `/clear`·흐름 넘기기로 이어진 새 세션이 옛 세션을 목록에 남기고 끝에 든다 (기본 "replace": 그 자리를
     /// 새 세션이 갖는다, porchr#46)
     pub buffer_follow_append: bool,
@@ -574,6 +576,7 @@ impl UiState {
             input_shown: true,
             transcript_pad_top: crate::plugin::DEFAULT_TRANSCRIPT_PAD_TOP,
             hide_work: false,
+            scrollbar: true,
             buffer_follow_append: false,
             buffer_subs: false,
             history: vec![],
@@ -1366,6 +1369,7 @@ impl UiState {
         st.notice = self.notice.take();
         st.transcript_pad_top = self.transcript_pad_top;
         st.hide_work = self.hide_work;
+        st.scrollbar = self.scrollbar;
         st.buffer_follow_append = self.buffer_follow_append;
         st.buffer_subs = self.buffer_subs;
         st.hyperlinks = self.hyperlinks.clone();

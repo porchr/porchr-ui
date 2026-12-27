@@ -66,6 +66,7 @@ mod quit;
 mod rewind;
 mod search;
 mod screen;
+mod scrollbar;
 mod search_all;
 mod search_api;
 mod setup;
