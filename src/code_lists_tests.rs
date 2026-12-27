@@ -312,6 +312,9 @@ fn flow_view_preview_edit_and_go() {
     assert!(scr.contains("Ctrl+E 흐름 다시 열기"), "{scr}");
     let e = t.press("<C-e>");
     assert_eq!(e, vec![Effect::FlowEnd { flow_id: "f1".into(), reopen: true }]);
+    t.st.sessions.flows[0].ended_ts = None;
+    let scr = t.frame();
+    assert!(scr.contains("┌ 흐름 · /w · 단계 2개 ") && !scr.contains("끝남") && !scr.contains("흐름 끝 "), "다시 열면 끝 표시가 없다: {scr}");
     let e = t.press("<CR>");
     assert_eq!(e, vec![Effect::SwitchSession("s0".into())]);
 }
