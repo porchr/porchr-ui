@@ -55,6 +55,7 @@
 #       welcome·글 속 경로(porchr#46: 세션 없이 켜기·첫 글이 띄운 폴더에 새 세션·gf·canvas 안 상대 링크·<C-w>f·.md가 아니면 알림·마지막 세션 빼기와 마지막 window 닫기는 welcome)
 #       탭(porchr#46: 새 탭은 welcome·탭마다 지금 세션과 세션 트리·gt gT·buffer 줄 탭 번호·트리 t·Ctrl+T·<C-w>gf 새 탭·마지막 window를 닫으면 탭 닫기·다른 탭 닫기·normal Ctrl+X + { } 1~9 x)
 #       캔버스(porchr#47: 캔버스 밖 .md는 gf·고르기 창에 없음, 에이전트가 쓴 캔버스 알림 canvas_open notify·Space fc·split below·tab, 보이면 다시 그리기만)
+#       휴지통 창(porchr#66: Space ft·Ctrl+X z, 확인 창을 거쳐 영구히 지우기, 되살리기, 비우기)
 #       화면 도구(porchr#53: 에이전트가 ui_open으로 캔버스·다른 세션을 오른쪽·아래·새 탭에, ui_view, 포커스·지금 탭·보내는 세션은 그대로)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
@@ -5960,6 +5961,63 @@ keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "�
 pass "Antigravity: 처음 실행 창, 자기 이름의 모드, 턴 중의 모드 바꾸기는 거절"
 "$BIN" stop > /dev/null
 export PORCHR_ANTIGRAVITY_BIN=/no-such-dir/agy
+
+# --- 휴지통 창 (porchr#66): porchr-nvim Space ft·normal 조작 Ctrl+X z. 지운 세션 줄(지운 때·크기·폴더·이름)과 전체 크기, Ctrl+E는 확인 창을
+#     거쳐 하나를 영구히 지운다(n이면 그대로), Ctrl+R 되살리기만, Enter 되살려 그 세션으로, 맨 아래 줄은 모두 비우기 ---
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
+export PORCHR_SOCKET="$TMP/core-trash.sock" PORCHR_STATE_DIR="$TMP/state-trash"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+printf "$KO" > "$PORCHR_CONFIG"
+TRD="$TMP/trash-work"; mkdir -p "$TRD"
+TR0="$("$BIN" new --cwd "$TRD")"; "$BIN" prompt "$TR0" "남은 세션" --wait > /dev/null
+TRI=()
+for w in 하나 둘 셋 넷; do id="$("$BIN" new --cwd "$TRD")"; "$BIN" prompt "$id" "지운 세션 $w" --wait > /dev/null; TRI+=("$id"); done
+for id in "${TRI[@]}"; do "$BIN" rm "$id" > /dev/null; done
+in_trash() { [ -d "$PORCHR_STATE_DIR/trash/$1" ]; }
+in_trash "${TRI[0]}" && in_trash "${TRI[3]}" || fail "휴지통에 넷: $(ls "$PORCHR_STATE_DIR/trash")"
+ui "$TR0" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "켜기 (휴지통)"
+keys Space; text "ft"
+wait_for "┌ 휴지통 (4개, [0-9]* KB) " || fail "Space ft로 휴지통 창: 수와 전체 크기"
+has "❯ [0-9-]* [0-9:]*  [0-9]* KB  .*trash-work  지운 세션 넷" || fail "줄: 지운 때·크기·폴더·이름, 가장 늦게 지운 것이 위: $(screen | grep -m1 '❯')"
+has "휴지통 비우기 (모두 영구히 지우기)" || fail "맨 아래 비우기 줄"
+pass "휴지통 창: Space ft, 지운 세션마다 지운 때·크기·폴더·이름, 제목에 수와 전체 크기"
+keys C-e; wait_for "┌ 영구히 지우기 " || fail "Ctrl+E는 확인 창"
+has "· 지운 세션 넷 (" && has "되돌릴 수 없다" || fail "확인 창에 이름과 되돌릴 수 없다는 글"
+text "n"; wait_for_gone "┌ 영구히 지우기 " || fail "n이면 확인 창이 닫힌다"
+has "┌ 휴지통 (4개" && in_trash "${TRI[3]}" || fail "n이면 아무것도 지우지 않는다"
+keys C-e; wait_for "┌ 영구히 지우기 " || fail "다시 Ctrl+E"; text "y"
+wait_for "┌ 휴지통 (3개" || fail "y면 지우고 목록을 다시 읽는다"
+has "영구히 지웠다: 지운 세션 넷" || fail "알림"
+in_trash "${TRI[3]}" && fail "휴지통에서 지웠다"
+[ ! -e "$PORCHR_STATE_DIR/sessions/${TRI[3]}" ] || fail "되살린 것이 아니다"
+pass "휴지통 창: Ctrl+E는 확인 창을 거쳐 하나를 영구히 지운다 (n이면 그대로)"
+text "하나"; wait_for "❯ .*지운 세션 하나" || fail "글자로 거른다"
+keys C-r; wait_for "┌ 휴지통 (2개" || fail "Ctrl+R 되살리기만: 창은 그대로"
+grep -q "${TRI[0]}" <<<"$("$BIN" ls)" || fail "되살린 세션이 코어 목록에"
+on_header "$TR0" || fail "Ctrl+R은 보던 세션 그대로"
+keys C-c; wait_for "❯ .*지운 세션 셋" || fail "거르는 글 지우기"
+keys Enter; wait_session "${TRI[2]}" || fail "Enter는 되살려 그 세션으로"
+has "┌ 휴지통" && fail "창이 닫힌다"
+wait_for "❯ 지운 세션 셋" || fail "되살린 세션의 대화가 보인다"
+pass "휴지통 창: Ctrl+R 되살리기만, Enter 되살려 그 세션으로"
+keys Space; text "ft"; wait_for "┌ 휴지통 (1개" || fail "다시 열면 하나"
+keys End; wait_for "❯ .*휴지통 비우기" || fail "End로 맨 아래 비우기 줄"
+keys Enter; wait_for "┌ 휴지통 비우기 " || fail "비우기도 확인 창"
+has "· 휴지통의 세션 1개 모두 (" || fail "확인 창에 수와 크기"
+text "y"; wait_for "휴지통이 비어 있다" || fail "비우면 빈 창"
+[ -z "$(ls -A "$PORCHR_STATE_DIR/trash")" ] || fail "휴지통을 비웠다: $(ls "$PORCHR_STATE_DIR/trash")"
+keys Escape; wait_for_gone "┌ 휴지통" || fail "Esc로 닫는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (휴지통)"
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+"$BIN" rm "${TRI[2]}" > /dev/null
+ui "$TR0"
+wait_for "┌ 입력 ─" || fail "normal 조작"
+keys C-x; text "z"; wait_for "┌ 휴지통 (1개" || fail "normal Ctrl+X z로 휴지통 창"
+keys Escape; wait_for_gone "┌ 휴지통" || fail "Esc로 닫는다 (normal)"
+pass "휴지통 창: 맨 아래 줄은 모두 비우기, normal 조작 Ctrl+X z"
+"$BIN" stop > /dev/null
+printf "$KO" > "$PORCHR_CONFIG"
 
 UI_TMUX_PASSED=1
 echo "PASS"

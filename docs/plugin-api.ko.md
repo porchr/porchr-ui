@@ -225,6 +225,8 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `session.new_sub` | `parent`, `cwd?` | 그 main 아래 sub (sub의 id면 그 main), 폴더는 기본 main의 폴더 |
 | `session.delete` | `ids` (목록) | porchr-ui의 확인 창을 연다. 콜백은 답한 뒤: `ok` = 지우기를 시작했다, 값 `"all"` 또는 `"main_only"`. 코어가 뒤에서 지운다: 다 지울 때까지 세션은 `porchr.sessions()`에 `deleting = true`로 남는다 (다 지우거나 못 지운 것이 있으면 porchr-ui가 알림 하나). 지금 세션이 들어 있으면 porchr-ui가 먼저 다른 세션으로 간다. 다른 확인 창이 덮었거나 세션이 바뀌어 닫히면 부르지 않는다 |
 | `session.close_agent` | `id` | 그 세션의 에이전트 프로세스만 닫는다 (코어 `session.close`, CLI `porchr close`와 같다): 대화 기록은 남고 다음 글을 보내면 다시 띄운다. 턴이 도는 중(`running`·`awaiting_permission`, 이 판이 모르는 상태 `unknown`도)이거나 백그라운드 작업이 남았으면(`background_task_count` > 0, 닫으면 같이 끝난다) porchr-ui의 확인 창(`kind = "close_agent"`)을 열고, 쉬고 있으면 바로 닫는다. 끝남(`exited`: 프로세스가 없다)·지우는 중이면 알리기만 한다. 닫은 결과는 porchr-ui가 알린다. 닫아서 끝난 턴은 `on_ui("sessions")`의 ended에 `closed = true` |
+| `trash.restore` | `entry` | 지운 세션을 세션 목록으로 되살린다 (`entry`는 `porchr.fetch("trash")`의 것). 콜백 값 `{ session_id, promoted_from }` (`promoted_from`: 부모가 목록에 없어 main으로 되살렸으면 그 앞 부모). 그 세션으로 가는 것은 플러그인이 한다 |
+| `trash.empty` | `entry`나 `all = true` | 휴지통 항목 하나나 모두를 영구히 지운다. 늘 porchr-ui의 확인 창을 거친다 (`kind = "trash"`). 콜백은 다 지운 뒤에, 값 `{ removed, bytes, failed = { {entry, message} } }`. 그만두었거나 지우지 못한 것이 있으면 `ok = false`. 인자가 둘 다 없거나 둘 다 있으면 오류이고 아무것도 지우지 않는다. 두 동작의 결과는 porchr-ui가 알린다 |
 | `session.fork` | `id` | |
 | `session.order.move` | `id`, `with` | 두 세션의 트리 차례를 맞바꾼다 |
 | `folder.order.move` | `cwd`, `with` | 두 폴더를 맞바꾼다 |
@@ -249,7 +251,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 porchr-ui는 이 이름을 알지만 하지는 않는다. 화면 플러그인이 등록하고, 조작 플러그인·`init.lua`·내장 키맵이 묶는다.
 
 - `tree.*` (세션 트리)
-- `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view` (목록 창)
+- `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view`, `trash.view` (목록 창)
 - `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.new_agent`, `session.adopt`, `search.history`, `session.spec`, `session.recent` (고르기 창. `session.new_agent`는 에이전트를 골라 새 세션, `search.history`는 보낸 글 찾기 창, `session.spec`은 모델·effort·권한 모드 창, `session.recent`는 시작 화면의 최근 세션 고르기 창: 최근 활동 순, 맨 위가 직전 세션)
 - `image.view` (질문 그림 갤러리, 아래)
 - `canvas.pick` (canvas 고르기 창: 고른 파일을 `canvas.open`으로), `buffer.pick` (이 탭 buffer 고르기 창: `buffer.select`로). porchr-code의 두 고르기 창과 세션 고르기 창은 `Ctrl+T`로 새 탭에 연다 (`canvas.open{ where = "tab" }`·`tab.new{ session }`)
@@ -749,6 +751,7 @@ UI의 사본:
 | `agent_sessions` | `{ agent? }` | `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }`, 고친 때가 늦은 것부터 |
 | `prompt_history` | `{ scope?, query?, limit? }` | 사용자가 보낸 글 `{ items = { {session_id, seq, ts, text, cwd, title, images} }, more, indexing }` (`images`는 붙여 보낸 그림 `{ {name = "Image #1", uri, mime_type}, … }`, 없으면 nil): 보는 세션의 글(새 것부터) 다음 다른 세션의 글(새 것부터), 같은 글은 하나. `scope`는 `"session"`(보는 세션만)·`"folder"`(기본, 보는 세션과 폴더가 같은 세션)·`"all"`, `query`는 `search`와 같은 뜻 (띄어 쓴 말은 모두 든 것), `limit`은 기본 100·많아야 1000. `text`는 보낸 글 그대로 (줄바꿈도). 다른 세션·에이전트가 보낸 글, 사용량 한도 뒤 porchr가 이어 간 글은 없다 |
 | `agent_check` | `{ agent? }` (기본: 보는 세션의 에이전트) | 그 에이전트의 로그인을 코어가 다시 본 상태 (`porchr.agents()`의 한 칸과 같은 모양). 로그인했으면 코어가 세션 없이 모델 목록을 받아 둔다 (기다리지 않는다: 바뀐 상태는 `on_ui("agents")`, 바뀐 목록은 세션에 `available_models`로) |
+| `trash` | | 지운 세션, 지운 때가 늦은 것부터 `{ entries = { {entry, session_id, title, cwd, agent, parent_session_id, deleted_ts, bytes, size} }, total_bytes, total_size }` (`entry`는 `trash.restore`·`trash.empty`에 주는 이름, `size`·`total_size`는 읽기 좋은 글. `title`·`cwd`·`agent`·`parent_session_id`·`deleted_ts`는 모르면 nil). 코어가 폴더 크기를 재느라 조금 걸릴 수 있다 |
 
 ## 맡기와 porchr-ui가 지키는 것
 
@@ -770,7 +773,7 @@ UI의 사본:
 
 창 이름 `confirm`. 확인 창은 엔진 동작이 연다 (세션 지우기, 흐름 넘기기, 이어받기·보내기 충돌). 예를 고르면 할 일은 porchr-ui가 갖고 있다.
 
-- `porchr.confirm.get()` → nil 또는 `{ id, kind = "delete"·"flow_handoff"·"adopt_open"·"prompt_open"·"close_agent"·"quit", title, lines, hint, alt = nil | { key = "m"·"f", keys } }`.
+- `porchr.confirm.get()` → nil 또는 `{ id, kind = "delete"·"flow_handoff"·"adopt_open"·"prompt_open"·"close_agent"·"trash"·"quit", title, lines, hint, alt = nil | { key = "m"·"f", keys } }`.
 - `porchr.confirm.claim(id)`, `porchr.confirm.answer(id, "yes"·"alt"·"no")` → `true` 또는 `false, 까닭`.
 
 확인 창이 떠 있는 동안 키는 모두 확인 창으로 간다 (포커스와 상관없이 맡은 창의 키맵, 묶지 않은 키는 삼킨다). 마우스는 받지 않는다. 답은 모두 사용자가 누른 키로만 받는다. 예와 둘째 갈래는 지난 그림에 글이 다 보인 그 확인 창에만 받는다. 사용자 키로 열지 않은 확인 창 (코어의 답으로 뜬 충돌 창, 타이머) 은 보인 뒤 0.3초 안의 예와 그 안에 친 키 뒤 첫 예도 받지 않고, 답이 아닌 키가 올 때마다 그 시간을 다시 잰다. 맡아서 다 보이는 창이 없으면 가운데에 최소판 확인 창이 뜬다.

@@ -125,6 +125,8 @@ pub enum Effect {
     DeleteSessionsKeepSubs(Vec<String>),
     /// 세션의 에이전트 프로세스만 닫는다 (`session.close`): 기록은 남고 다음 글이 다시 띄운다 (close_agent.rs)
     CloseAgent(String),
+    /// 휴지통에 하는 일 (`trash.restore`·`trash.empty`, 뒤에서, trash_api.rs). `cb`: 답을 받을 플러그인 콜백
+    Trash { job: crate::trash_api::Job, cb: Option<u64> },
     /// 트리 차례: 세션 둘·폴더 둘의 자리를 맞바꾼다 (`session.reorder`·`folder.reorder`)
     ReorderSession { session_id: String, with: String },
     ReorderFolder { cwd: String, with: String },
@@ -234,6 +236,8 @@ pub struct UiState {
     pub agents: crate::agents::Agents,
     /// 설정 파일 `[[pinned]]`의 이름 붙인 spec, 적은 차례 (`pinned.get`·`pinned.changed`, `porchr.pinned()`). 옛 코어면 빈 목록
     pub pinned: Vec<porchr_proto::rpc::PinnedSpec>,
+    /// 마지막으로 읽은 휴지통 (`porchr.fetch("trash")`, 영구히 지우는 확인 창의 이름·수·크기). 바꾼 뒤에는 비운다 (다시 읽을 때까지 모른다)
+    pub trash: Option<porchr_proto::rpc::TrashListResult>,
     /// 도는 코어와 깐 porchr의 버전이 다르다 (업그레이드는 도는 코어를 건드리지 않는다). 진행 줄에 늘 보인다 (`porchr.status().core_gap`)
     pub core_gap: Option<porchr_client::VersionGap>,
     /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
@@ -513,6 +517,7 @@ impl UiState {
             usage: Default::default(),
             agents: Default::default(),
             pinned: vec![],
+            trash: None,
             core_gap: None,
             prev_focus: WinName::INPUT,
             ask: None,

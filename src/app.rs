@@ -53,6 +53,10 @@ pub enum Background {
     ClipImage { session_id: String, result: std::result::Result<crate::attach::Clip, String> },
     /// 에이전트 프로세스 닫기 (`session.close`, close_agent.rs): 코어는 프로세스가 끝날 때까지 기다렸다가 답한다
     Closed { session_id: String, result: Result<serde_json::Value> },
+    /// 휴지통 목록 (`porchr.fetch("trash")`): 콜백 번호와 답
+    TrashList { id: u64, result: Result<porchr_proto::rpc::TrashListResult> },
+    /// 휴지통에 한 일 (`trash.restore`·`trash.empty`, trash_api.rs)
+    TrashDone { job: crate::trash_api::Job, cb: Option<u64>, result: Result<crate::trash_api::Done> },
     /// 닫기 전에 물은 `core.on_ui_quit` (quit.rs). `confirmed`: 확인 창에서 예를 고른 뒤 다시 물었다
     QuitAsked { confirmed: bool, asked: crate::quit::Asked },
     /// 닫기 전에 코어를 끈 결과 (`core.shutdown`, 소켓이 없어질 때까지 기다린 것까지)
@@ -571,6 +575,22 @@ impl App {
                         (false, json!(m))
                     }
                 };
+                return cb.map(|id| Effect::PluginCallback { id, ok, value: Some(value) }).into_iter().collect();
+            }
+            Background::TrashList { id, result } => {
+                let (ok, value) = match result {
+                    Ok(r) => {
+                        let v = crate::trash_api::list_json(&r);
+                        self.state.trash = Some(r);
+                        (true, v)
+                    }
+                    Err(e) => (false, json!(crate::trash_api::failed_text(rpc_code(&e), &rpc_message(&e)))),
+                };
+                return vec![Effect::PluginCallback { id, ok, value: Some(value) }];
+            }
+            Background::TrashDone { job, cb, result } => {
+                let result = result.map_err(|e| crate::trash_api::failed_text(rpc_code(&e), &rpc_message(&e)));
+                let (ok, value) = self.state.trash_done(&job, result);
                 return cb.map(|id| Effect::PluginCallback { id, ok, value: Some(value) }).into_iter().collect();
             }
             Background::Deleted { batch, results } => {
@@ -1501,6 +1521,12 @@ impl App {
                 }
                 return Flow::Continue;
             }
+            // 휴지통 목록도 뒤에서 (코어가 지운 세션마다 폴더 크기를 잰다)
+            Effect::Fetch { name, id, .. } if name == "trash" && self.state.connected => {
+                let client = self.client.clone();
+                self.background(async move { Background::TrashList { id, result: client.call_as(method::TRASH_LIST, json!({})).await } });
+                return Flow::Continue;
+            }
             // 에이전트 로그인 다시 보기 (모델 창을 열었는데 로그인 안 됨): 뒤에서 (코어가 그 CLI에 묻는다). 바뀐 상태는 `agents.changed`로도 온다
             Effect::Fetch { name, args, id } if name == "agent_check" && self.state.connected => {
                 let agent = args.get("agent").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| self.state.login_agent());
@@ -1894,6 +1920,13 @@ impl App {
                 self.background(async move {
                     let result = client.call(method::SESSION_CLOSE, SessionRef { session_id: session_id.clone() }).await;
                     Background::Closed { session_id, result }
+                });
+            }
+            Effect::Trash { job, cb } => {
+                let client = self.client.clone();
+                self.background(async move {
+                    let result = crate::trash_api::run(&client, &job).await;
+                    Background::TrashDone { job, cb, result }
                 });
             }
             Effect::Quit | Effect::QuitStop | Effect::QuitNow | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::AgentLogin { .. } | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::ReadClipboardImage | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),

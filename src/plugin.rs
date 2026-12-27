@@ -186,6 +186,9 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("session.delete", &["ids"]),
     // 에이전트 프로세스 닫기 (트리의 커서 세션, close_agent.rs): 턴 중·백그라운드 작업이 남았으면 엔진의 확인 창
     ("session.close_agent", &["id"]),
+    // 휴지통 (trash_api.rs): 되살리기, 영구히 지우기 (`entry` 하나나 `all = true`, 늘 엔진의 확인 창)
+    ("trash.restore", &["entry"]),
+    ("trash.empty", &[]),
     ("session.fork", &["id"]),
     ("session.order.move", &["id", "with"]),
     ("folder.order.move", &["cwd", "with"]),
@@ -245,7 +248,7 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("hit", V::Object(_)) => false,
         ("index", v) => v.as_u64().is_none(),
         ("where", V::String(w)) => crate::bufwin::Where::parse(w).is_none(),
-        ("fork" | "reopen", v) => !v.is_boolean(),
+        ("fork" | "reopen" | "all", v) => !v.is_boolean(),
         // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
         ("open", v) => !v.is_object(),
         // 보낸 글의 그림 (fetch("prompt_history") item의 images 그대로): 모양은 input.set이 보고 틀린 곳을 알린다 (prompt_history.rs)
@@ -254,7 +257,7 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
     }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
-pub const FETCH_NAMES: &[&str] = &["sessions", "search", "agent_sessions", "prompt_history", "agent_check"];
+pub const FETCH_NAMES: &[&str] = &["sessions", "search", "agent_sessions", "prompt_history", "agent_check", "trash"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
@@ -3492,6 +3495,7 @@ impl PluginHost {
             }
             ("session.fork", Some(_)) => Ok(vec![Effect::ForkSession { session_id: s("id"), then_prompt: None }]),
             ("session.close_agent", Some(_)) => Ok(st.close_agent(&s("id")).into_iter().collect()),
+            ("trash.restore" | "trash.empty", Some(a)) => st.trash_action(name, a, cb.take()),
             ("session.order.move", Some(_)) => Ok(vec![Effect::ReorderSession { session_id: s("id"), with: s("with") }]),
             // 세션 찾기에서 고른 결과로 (fetch("search")가 준 hit 그대로)
             ("search.go", Some(a)) => {
@@ -8668,6 +8672,11 @@ mod code_spec_tests;
 #[cfg(test)]
 #[path = "code_history_tests.rs"]
 mod code_history_tests;
+
+/// 화면 묶음 porchr-code의 휴지통 창 시험 (trash_api.rs)
+#[cfg(test)]
+#[path = "code_trash_tests.rs"]
+mod code_trash_tests;
 
 /// 그림 그리기 시험: 놓기 → 화면 칸 → 터미널 명령 (image_api.rs·view.rs·graphics.rs)
 #[cfg(test)]

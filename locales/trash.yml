@@ -1,0 +1,44 @@
+_version: 2
+# trash_api.rs: 휴지통 (porchr.fetch("trash"), 동작 trash.restore·trash.empty)
+trash.unsupported:
+  en: "The running core is too old for the trash (restart it: porchr stop)"
+  ko: "도는 코어가 옛 코어라 휴지통을 모른다 (다시 띄운다: porchr stop)"
+trash.failed:
+  en: "Trash: %{error}"
+  ko: "휴지통: %{error}"
+trash.delete_title:
+  en: " Delete forever "
+  ko: " 영구히 지우기 "
+trash.empty_title:
+  en: " Empty the trash "
+  ko: " 휴지통 비우기 "
+trash.empty_line:
+  en: "all %{n} session(s) in the trash (%{size})"
+  ko: "휴지통의 세션 %{n}개 모두 (%{size})"
+trash.empty_line_unknown:
+  en: "every session in the trash"
+  ko: "휴지통의 세션 모두"
+trash.delete_note:
+  en: "This can't be undone. It deletes porchr's records only: the agent CLI's own conversation records stay"
+  ko: "되돌릴 수 없다. porchr의 기록만 지운다: 에이전트 CLI 자신의 대화 기록은 그대로다"
+trash.delete_hint:
+  en: "y·Enter delete forever · n·Esc cancel"
+  ko: "y·Enter 영구히 지우기 · n·Esc 그만두기"
+trash.already_empty:
+  en: "The trash is empty"
+  ko: "휴지통이 비어 있다"
+trash.restored:
+  en: "Restored: %{name}"
+  ko: "되살렸다: %{name}"
+trash.restored_as_main:
+  en: "Restored: %{name} (as a main session: its parent is not in the list)"
+  ko: "되살렸다: %{name} (부모 세션이 목록에 없어 main으로)"
+trash.deleted:
+  en: "Deleted forever: %{name} (%{size})"
+  ko: "영구히 지웠다: %{name} (%{size})"
+trash.emptied:
+  en: "Emptied the trash: %{n} session(s), %{size}"
+  ko: "휴지통을 비웠다: %{n}개, %{size}"
+trash.left:
+  en: "Could not delete %{n} trash item(s) (%{entry}: %{error})"
+  ko: "휴지통의 %{n}개를 지우지 못했다 (%{entry}: %{error})"

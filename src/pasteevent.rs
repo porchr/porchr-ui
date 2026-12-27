@@ -1016,9 +1016,11 @@ impl PasteEvents {
     }
 }
 
-/// 바이트 수를 사람이 읽게 (진행 알림)
+/// 바이트 수를 사람이 읽게 (진행 알림, 휴지통)
 pub fn human_size(n: usize) -> String {
-    if n >= 1024 * 1024 {
+    if n >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", n as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if n >= 1024 * 1024 {
         format!("{:.1} MB", n as f64 / (1024.0 * 1024.0))
     } else {
         format!("{} KB", n.div_ceil(1024))
