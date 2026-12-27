@@ -590,7 +590,7 @@ impl App {
             }
             Background::TrashDone { job, cb, result } => {
                 let result = result.map_err(|e| crate::trash_api::failed_text(rpc_code(&e), &rpc_message(&e)));
-                let (ok, value) = self.state.trash_done(&job, result);
+                let Some((ok, value)) = self.state.trash_done(&job, cb, result) else { return vec![] };
                 return cb.map(|id| Effect::PluginCallback { id, ok, value: Some(value) }).into_iter().collect();
             }
             Background::Deleted { batch, results } => {
@@ -1524,7 +1524,7 @@ impl App {
             // 휴지통 목록도 뒤에서 (코어가 지운 세션마다 폴더 크기를 잰다)
             Effect::Fetch { name, id, .. } if name == "trash" && self.state.connected => {
                 let client = self.client.clone();
-                self.background(async move { Background::TrashList { id, result: client.call_as(method::TRASH_LIST, json!({})).await } });
+                self.background(async move { Background::TrashList { id, result: crate::trash_api::list(&client).await } });
                 return Flow::Continue;
             }
             // 에이전트 로그인 다시 보기 (모델 창을 열었는데 로그인 안 됨): 뒤에서 (코어가 그 CLI에 묻는다). 바뀐 상태는 `agents.changed`로도 온다
@@ -1597,7 +1597,14 @@ impl App {
             }
             _ if !self.state.connected => {
                 let hint = self.state.hint(crate::keymap::Action::Reconnect, &t!("app.hint_reconnect"));
-                self.state.warn(t!("app.disconnected", hint = hint));
+                let m = t!("app.disconnected", hint = hint).into_owned();
+                self.state.warn(m.clone());
+                // 콜백을 기다리는 창이 다시 붙은 뒤에도 "하는 중"에 머물지 않게 하지 않았다고 답한다
+                let cb = match &e {
+                    Effect::Trash { cb, .. } | Effect::SpecSet { cb, .. } | Effect::Adopt { cb, .. } => *cb,
+                    _ => None,
+                };
+                self.plugin_answer(cb, false, json!(m));
                 return Flow::Continue;
             }
             _ => {}
