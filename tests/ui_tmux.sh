@@ -623,7 +623,8 @@ pass "코어를 껐다 켜면 UI가 저절로 다시 붙고(혼자 되살리지�
 "$BIN" stop > /dev/null
 wait_for "코어와 연결 끊김" || fail "코어가 꺼지면 UI가 알려야 한다"
 keys C-r
-wait_for "코어에 다시 붙었다" || fail "Ctrl+R로 코어를 띄우고 붙어야 한다"
+# 앞에서 다시 붙은 알림이 아직 남아 있을 수 있다: 알림이 아니라 끊긴 표시가 없어지는 것으로 본다
+wait_for_gone "코어와 연결 끊김" || fail "Ctrl+R로 코어를 띄우고 붙어야 한다"
 STATUS="$("$BIN" status)"; grep -q "실행 중" <<<"$STATUS" || fail "Ctrl+R이 코어를 띄워야 한다"
 pass "Ctrl+R: 코어가 없으면 띄우고 다시 붙는다"
 keys C-q; wait_for "\[ui 끝남\]"
