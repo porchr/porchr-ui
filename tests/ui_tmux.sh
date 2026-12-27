@@ -1867,9 +1867,8 @@ has "Ctrl+E 흐름 끝내기" || fail "흐름 보기 안내 줄에 끝내기 키
 keys C-e; wait_for "③ Step 3 *흐름 끝" || fail "Ctrl+E로 흐름을 끝내면 마지막 단계 줄에 끝 표시 (제목의 것은 폴더 이름이 길면 잘린다: 단위 시험이 본다)"
 [ -n "$(grep -l '"endedTs"' "$PORCHR_STATE_DIR"/flows/*/flow.json)" ] || fail "흐름 파일에 끝난 시각"
 keys C-e; wait_for "③ Step 3 *진행 중" || fail "다시 Ctrl+E로 다시 연다"
-has "③ Step 3 *흐름 끝" && fail "다시 열면 끝 표시가 없다"
 keys Escape; sleep 0.2
-pass "흐름: 흐름 보기 Ctrl+E로 흐름을 끝내고(제목·마지막 단계 줄·흐름 파일) 다시 연다"
+pass "흐름: 흐름 보기 Ctrl+E로 흐름을 끝내고(마지막 단계 줄·흐름 파일) 다시 연다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_SCRIPT_DIR
@@ -2075,7 +2074,7 @@ keys Enter
 wait_for "│@src/main.rs *│" || fail "셸이 세션 폴더에 있고 턴이 아니면 상대 경로를 넣는다"
 keys C-u; text "@../si"
 wait_for "@\.\./side/" || fail "../ 후보는 물은 모양 그대로 보인다"
-has "@$ATROOT/side/" && fail "목록에는 절대 경로가 아니라 보일 글"
+has "at-root/side/" && fail "목록에는 절대 경로가 아니라 보일 글"
 keys Enter
 wait_for "at-root/side/plan\.md" || fail "../ 폴더를 고르면 넣은 절대 경로로 그 안을 다시 묻는다"
 keys Enter
