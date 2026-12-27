@@ -81,6 +81,8 @@ test_tmp_on_stale() {
   done
 }
 TMP="$(test_tmp_new porchr-uitest "$BIN")"
+# 링크를 푼 자리로: macOS의 /tmp·/var는 링크라, 화면과 기록에 보이는 경로(푼 것)가 $TMP와 달라진다
+TMP="$(cd "$TMP" && pwd -P)"
 SANDBOX="$TMP/sandbox"; mkdir -p "$SANDBOX"
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state" PORCHR_CONFIG="$TMP/config.toml" PORCHR_DATA_DIR="$TMP/data"
@@ -157,6 +159,30 @@ row_colored() {
 # 몇 구역은 코어가 띄울 때의 환경을 먼저 정한다)
 answered() { mkdir -p "$PORCHR_STATE_DIR"; cp "$TMP/state/setup.json" "$PORCHR_STATE_DIR/setup.json"; }
 has() { local s; s="$(screen)"; grep -q -- "$1" <<<"$s"; }
+# 임시 폴더 경로가 든 글은 화면 폭에서 접히는 자리가 경로 길이에 따라 달라진다 ($TMPDIR는 돌리는 곳마다 다르다: macOS 기본은 49글자). 그런 글은
+# 접힌 것을 편 화면에서 찾는다: 창마다(테두리·가름 줄 사이) 줄을 잇고 빈칸을 모두 뺀다. 찾는 글도 빈칸을 뺀다
+flat() { screen | python3 -I -c 'import re, sys, unicodedata as u
+SEP = "│┌┐└┘├┤┬┴┼"
+runs, open_ = [], {}
+for l in sys.stdin.read().split("\n"):
+    at, x = [], 0
+    for c in l:
+        if c in SEP:
+            at.append(x)
+        x += 2 if u.east_asian_width(c) in "WF" else 1
+    parts = re.split("[" + SEP + "]", l)
+    at = [None] + at + [None]
+    now = {(at[i], at[i + 1]): t for i, t in enumerate(parts)}
+    for k, t in now.items():
+        if k not in open_:
+            open_[k] = len(runs)
+            runs.append("")
+        runs[open_[k]] += "".join(t.split())
+    # 테두리가 끊긴 창은 끝났다
+    open_ = {k: n for k, n in open_.items() if k in now}
+print("\n".join(runs))'; }
+has_flat() { local s; s="$(flat)"; grep -q -- "${1// /}" <<<"$s"; }
+wait_flat() { for _ in $(seq 1 100); do has_flat "$1" && return 0; sleep 0.1; done; return 1; }
 count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
 wait_for_gone() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
@@ -961,7 +987,7 @@ pass "세션 트리: Space e, k/↑↓/{ }/2j/G, ? 도움말, Enter로 바꾸기
 "$BIN" rm "$NEW" > /dev/null || fail "porchr rm이 돼야 한다"
 wait_for "다른 곳에서 지워졌다" || fail "보던 세션이 다른 곳에서 지워지면 알린다"
 wait_for "┌ 세션 0개" || fail "트리에 세션이 없다"
-wait_for "세션을 연다" || fail "이 탭에 다른 세션이 없으면 welcome (porchr#46)"
+wait_flat "세션을 연다" || fail "이 탭에 다른 세션이 없으면 welcome (porchr#46)"
 [ -z "$("$BIN" ls | grep -E '^[0-9a-f]{8}-')" ] || fail "새 세션을 만들지 않는다: $("$BIN" ls)"
 pass "보던 세션을 다른 곳(porchr rm)에서 지우면 이 탭의 다른 세션으로 (남은 게 없으면 welcome, 새 세션을 만들지 않는다)"
 "${TM[@]}" resize-window -t ui -x 80 -y 31; sleep 0.3
@@ -1833,13 +1859,12 @@ wait_for "리서치를 시작한다" || fail "셋째 단계 첫 턴"
 FL3="$(step_of 3)"; [ -n "$FL3" ] || fail "셋째 단계 세션"
 [ "$(cat "$(dirname "$(grep -l "\"$FL3\"" "$PORCHR_STATE_DIR"/flows/*/flow.json)")/02-분석.md")" = "분석 보고: 사용자가 쓴 것" ] || fail "보고 파일은 입력창의 글 그대로"
 pass "흐름: Space ah로 사용자가 직접 넘기기 (입력창의 글이 보고, 다음 단계로 따라간다)"
-keys Space; text "af"; wait_for "┌ 흐름 · .* · 단계 3개 " || fail "Space af: 흐름 보기 (셋째 단계)"
+keys Space; text "af"; wait_for "┌ 흐름 · " && wait_for "③ Step 3 *진행 중" || fail "Space af: 흐름 보기 (셋째 단계)"
 has "Ctrl+E 흐름 끝내기" || fail "흐름 보기 안내 줄에 끝내기 키"
-keys C-e; wait_for "단계 3개 · 끝남" || fail "Ctrl+E로 흐름을 끝내면 제목에 끝 표시"
-has "③ Step 3 *흐름 끝" || fail "끝난 흐름의 마지막 단계 줄"
+keys C-e; wait_for "③ Step 3 *흐름 끝" || fail "Ctrl+E로 흐름을 끝내면 마지막 단계 줄에 끝 표시 (제목의 것은 폴더 이름이 길면 잘린다: 단위 시험이 본다)"
 [ -n "$(grep -l '"endedTs"' "$PORCHR_STATE_DIR"/flows/*/flow.json)" ] || fail "흐름 파일에 끝난 시각"
 keys C-e; wait_for "③ Step 3 *진행 중" || fail "다시 Ctrl+E로 다시 연다"
-has "단계 3개 · 끝남" && fail "다시 열면 끝 표시가 없다"
+has "③ Step 3 *흐름 끝" && fail "다시 열면 끝 표시가 없다"
 keys Escape; sleep 0.2
 pass "흐름: 흐름 보기 Ctrl+E로 흐름을 끝내고(제목·마지막 단계 줄·흐름 파일) 다시 연다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
@@ -2049,9 +2074,9 @@ keys C-u; text "@../si"
 wait_for "@\.\./side/" || fail "../ 후보는 물은 모양 그대로 보인다"
 has "@$ATROOT/side/" && fail "목록에는 절대 경로가 아니라 보일 글"
 keys Enter
-wait_for "@$ATROOT/side/plan\.md" || fail "../ 폴더를 고르면 넣은 절대 경로로 그 안을 다시 묻는다"
+wait_for "at-root/side/plan\.md" || fail "../ 폴더를 고르면 넣은 절대 경로로 그 안을 다시 묻는다"
 keys Enter
-wait_for "│@$ATROOT/side/plan\.md *│" || fail "넣기는 절대 경로"
+wait_flat "─@$ATROOT/side/plan\.md─" || fail "넣기는 절대 경로"
 pass "@ 후보: 세션 폴더 안은 상대 경로, ../는 보일 글 그대로·넣기는 절대 경로·고른 폴더 안을 다시 묻기"
 # 턴이 도는 동안: 보일 글은 세션 폴더 기준 그대로, 넣기는 절대 경로
 keys C-u; text "오래 걸리는 질문"; keys Enter
@@ -2059,7 +2084,7 @@ wait_for "$SPIN" || fail "턴이 돌아야 한다 (@ 후보)"
 keys i; text "@mai"
 wait_for "@src/main\.rs" || fail "턴 중에도 보일 글은 세션 폴더 기준"
 keys Enter
-wait_for "│@$ATROOT/atwork/src/main\.rs *│" || fail "턴이 도는 동안은 세션 폴더 안도 절대 경로를 넣는다"
+wait_flat "─@$ATROOT/atwork/src/main\.rs─" || fail "턴이 도는 동안은 세션 폴더 안도 절대 경로를 넣는다"
 pass "@ 후보: 턴이 도는 동안은 세션 폴더 안도 절대 경로"
 "$BIN" cancel "$AT" > /dev/null
 keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (@ 후보)"
@@ -4047,7 +4072,7 @@ text " 그리고 "; keys M-v
 wait_for "\[Image #1\] 그리고 \[Image #2\]" || fail "INSERT Alt+V는 클립보드 그림을 [Image #2]로"
 grep -c 'PNGf' "$TMP/osascript.log" > /dev/null || [ "$(uname)" != Darwin ] || fail "macOS는 osascript로 클립보드 그림(PNGf)을 읽는다: $(cat "$TMP/osascript.log")"
 "${TM[@]}" set-buffer " $TMP/notes.txt"; "${TM[@]}" paste-buffer -p -t ui
-wait_for "\[Image #2\] $TMP/notes.txt" || fail "그림이 아닌 파일 경로는 글로 붙는다"
+wait_flat "\[Image #2\] $TMP/notes.txt" || fail "그림이 아닌 파일 경로는 글로 붙는다"
 pass "입력창 그림: INSERT Alt+V 클립보드 그림 [Image #2], 그림이 아닌 경로는 글"
 keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (입력창 그림)"
@@ -4190,8 +4215,12 @@ wait_for "\[Image #3\] 4×8 png" || fail "그림 줄 (images = never)"
 g_at "[Image #1] 16×16 png"; g_click "$GX" "$GY"
 # porchr-code가 그 질문의 그림 경로를 모두 알린다: 같은 폴더(세션 폴더 images/)면 폴더 한 번과 파일 이름 (엔진 대신 알림은 누른 그림 하나: `[Image #1] 경로`)
 wait_for "그림 파일:" || fail "그림을 그리지 않는 곳이면 갤러리 대신 그림 파일 경로를 알린다"
-has "/images/" && has "\[Image #1\] 1.png · \[Image #2\] 2.png · \[Image #3\] 3.png" || fail "그 질문의 그림 경로 모두 (폴더 images/와 파일 이름 셋)"
 has "· [0-9]/3 " && fail "그림을 그리지 않는 곳이면 갤러리를 열지 않는다"
+# 글 전부는 지난 알림에서 본다 (알림 창은 긴 경로를 자른다. 그 창이 지난 알림을 가리지 않게 사라진 뒤에)
+wait_for_gone "그림 파일:" || fail "알림 창은 잠시 뒤 사라진다 (갤러리)"
+keys Escape; keys Space; text "n"; wait_for "지난 알림 (" || fail "Space n 지난 알림 (갤러리)"
+wait_flat "/images/" && has_flat "\[Image #1\] 1.png · \[Image #2\] 2.png · \[Image #3\] 3.png" || fail "그 질문의 그림 경로 모두 (폴더 images/와 파일 이름 셋)"
+keys Escape; wait_for_gone "지난 알림 (" || fail "Esc로 지난 알림 닫기"
 pass "갤러리: 그림을 그리지 않는 곳(images = never)이면 갤러리 대신 그림 파일 경로를 알린다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\nimages = "always"\n' > "$PORCHR_CONFIG"
@@ -4496,7 +4525,7 @@ pass "Cmd+V 붙여넣기 이벤트: 복사한 그림 파일들(text/uri-list)은
 term_send event pw-four text/plain text/uri-list
 wait_log "clip-read id=porchr4 mimes=text/uri-list,text/plain" || fail "파일 붙이기 둘째"
 term_send read porchr4 "text/uri-list=text:file://$CVD/notes.txt"$'\r\n' "text/plain=text: $(printf '%s' "$CVD/notes.txt" | sed 's/ /\\ /g')"
-wait_for "\[Image #3\] /.*cmdv\\\\ di" || fail "그림 파일이 아니면 text/plain(셸 이스케이프한 경로)을 글로"
+wait_flat "\[Image #3\] /.*/cmdv\\\\dir/notes.txt" || fail "그림 파일이 아니면 text/plain(셸 이스케이프한 경로)을 글로"
 has "\[Image #4\]" && fail "그림 파일이 아닌 파일은 그림으로 붙이지 않는다"
 pass "Cmd+V 붙여넣기 이벤트: 그림 파일이 아니면 지금처럼 경로 글"
 # 입력창이 아닌 곳(대화 창)에서 그림만 있는 클립보드: 읽지 않고 알린다
@@ -5047,7 +5076,7 @@ ui --cwd "'$WL'" --plugin "'$NVIM'"
 wait_for "Restore" || fail "세션 없이 켜면 시작 화면"
 text "n"
 wait_for "입력 · NORMAL" || fail "porchr-nvim (welcome)"
-wait_for "세션을 연다" || fail "시작 화면 n은 welcome 글"
+wait_flat "세션을 연다" || fail "시작 화면 n은 welcome 글"
 has "세션 고르기 *Space Space" || fail "welcome 글에 조작 플러그인의 키 (세션 고르기)"
 has "canvas 열기 *Space ff" || fail "welcome 글에 canvas 열기 키"
 has "나가기 *Space qq" || fail "welcome 글에 나가기 키"
@@ -5057,7 +5086,7 @@ pass "welcome: 세션 없이 켜고 시작 화면 n이면 새 세션을 만들�
 keys i; text ".porchr/canvas/guide.md 와 docs/data.md 를 본다"; keys Enter
 wait_for "$TE" || fail "첫 글을 보내면 새 세션에서 턴"
 has "❯ .porchr/canvas/guide.md 와 docs/data.md 를 본다" || fail "그 window가 새 세션의 대화"
-has "세션을 연다" && fail "welcome 글이 사라진다"
+has_flat "세션을 연다" && fail "welcome 글이 사라진다"
 [ "$(nsess)" = 1 ] || fail "새 세션 하나: $("$BIN" ls)"
 "$BIN" ls | grep -q "wel-dir" || fail "새 세션은 띄운 폴더에: $("$BIN" ls)"
 WN="$("$BIN" ls | grep -oE '^[0-9a-f-]{36}' | head -1)"
@@ -5086,14 +5115,14 @@ keys C-k; sleep 0.2
 keys C-w; text "o"; sleep 0.3
 win_has "안내 문서" && fail "<C-w>o: 대화 window만"
 keys Space; text "bd"; sleep 0.3
-wait_for "세션을 연다" || fail "목록의 마지막 세션을 빼면 보일 것이 없는 window는 welcome"
+wait_flat "세션을 연다" || fail "목록의 마지막 세션을 빼면 보일 것이 없는 window는 welcome"
 has "welcome" || fail "머리줄 welcome (세션 없는 탭)"
 [ "$(nsess)" = 1 ] || fail "Space bd는 세션을 지우지 않는다"
 keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "welcome에서 Space Space 세션 고르기 창"
 keys Enter; wait_for "❯ .porchr/canvas/guide.md" || fail "고른 세션이 welcome window에"
-has "세션을 연다" && fail "세션을 열면 welcome이 사라진다"
+has_flat "세션을 연다" && fail "세션을 열면 welcome이 사라진다"
 keys C-w; text "c"; sleep 0.3
-wait_for "세션을 연다" || fail "마지막 window를 닫으면 welcome"
+wait_flat "세션을 연다" || fail "마지막 window를 닫으면 welcome"
 win_has "❯ .porchr/canvas/guide.md" && fail "닫은 window의 대화는 사라진다"
 [ "$(line_of 'guide.md')" = 1 ] && fail "마지막 window를 닫으면 buffer 목록도 비운다 (buffer 줄 없음)"
 pass "목록의 마지막 세션 빼기·마지막 window 닫기는 welcome (세션은 남는다), welcome에서 세션 고르기"
@@ -5101,7 +5130,7 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (welcome)"
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
 ui --cwd "'$WL'"
 wait_for "Restore" || fail "normal 조작도 시작 화면"
-text "n"; wait_for "세션을 연다" || fail "normal 조작도 welcome"
+text "n"; wait_flat "세션을 연다" || fail "normal 조작도 welcome"
 has "canvas 열기 *Ctrl+x e" || fail "normal 조작의 welcome 글은 그 조작의 키"
 [ "$(nsess)" = 1 ] || fail "normal 조작도 켤 때 새 세션을 만들지 않는다"
 pass "welcome: normal 조작의 키"
@@ -5122,17 +5151,18 @@ tabs_are() { screen | sed -n 1p | grep -qE -- "$1 *\$"; }
 wait_tabs() { for _ in $(seq 1 50); do tabs_are "$1" && return 0; sleep 0.1; done; return 1; }
 in_win() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
 gone_for() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
+gone_flat() { for _ in $(seq 1 100); do has_flat "$1" || return 0; sleep 0.1; done; return 1; }
 ui --cwd "'$TB'" --plugin "'$NVIM'"
 wait_for "Restore" || fail "시작 화면 (탭)"
 text "n"; wait_for "입력 · NORMAL" || fail "porchr-nvim (탭)"
-wait_for "세션을 연다" || fail "welcome (탭)"
+wait_flat "세션을 연다" || fail "welcome (탭)"
 has "새 탭 *Space Tab Tab" || fail "welcome 글에 새 탭 키"
 keys i; text "첫 탭의 글 .porchr/canvas/tabdoc.md"; keys Enter
 wait_for "$TE" || fail "첫 탭에 새 세션"
 keys Escape; sleep 0.2
 tabs_are " 1  2" && fail "탭이 하나면 탭 번호가 없다"
 keys Space; keys Tab; keys Tab
-wait_for "세션을 연다" || fail "Space Tab Tab: 새 탭은 welcome"
+wait_flat "세션을 연다" || fail "Space Tab Tab: 새 탭은 welcome"
 wait_tabs " 1  2" || fail "탭이 둘이면 buffer 줄 오른쪽에 탭 번호"
 in_win "첫 탭의 글" && fail "새 탭에는 앞 탭의 대화가 없다"
 has "welcome *$" || fail "새 탭에도 머리줄 (탭 아래 부품은 모든 탭에)"
@@ -5195,13 +5225,13 @@ printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
 TA="$("$BIN" ls | grep -oE '^[0-9a-f-]{36}' | head -1)"
 ui --cwd "'$TB'" "$TA"
 wait_for "탭의 글" || fail "normal 조작 (탭)"
-keys C-x; text "+"; wait_for "세션을 연다" || fail "normal Ctrl+X +: 새 탭은 welcome"
+keys C-x; text "+"; wait_flat "세션을 연다" || fail "normal Ctrl+X +: 새 탭은 welcome"
 wait_tabs " 1  2" || fail "normal: 탭 번호"
-keys C-x; text "{"; gone_for "세션을 연다" || fail "normal Ctrl+X {: 앞 탭"
-keys C-x; text "}"; wait_for "세션을 연다" || fail "normal Ctrl+X }: 다음 탭"
-keys C-x; text "1"; gone_for "세션을 연다" || fail "normal Ctrl+X 1: 첫 탭"
-keys C-x; text "2"; wait_for "세션을 연다" || fail "normal Ctrl+X 2: 둘째 탭"
-keys C-x; text "x"; gone_for "세션을 연다" || fail "normal Ctrl+X x: 탭 닫기 (마지막 탭이라 왼쪽 탭으로)"
+keys C-x; text "{"; gone_flat "세션을 연다" || fail "normal Ctrl+X {: 앞 탭"
+keys C-x; text "}"; wait_flat "세션을 연다" || fail "normal Ctrl+X }: 다음 탭"
+keys C-x; text "1"; gone_flat "세션을 연다" || fail "normal Ctrl+X 1: 첫 탭"
+keys C-x; text "2"; wait_flat "세션을 연다" || fail "normal Ctrl+X 2: 둘째 탭"
+keys C-x; text "x"; gone_flat "세션을 연다" || fail "normal Ctrl+X x: 탭 닫기 (마지막 탭이라 왼쪽 탭으로)"
 tabs_are " 1  2" && fail "normal Ctrl+X x: 탭 하나"
 pass "normal 조작: Ctrl+X + 새 탭, { } 앞·다음 탭, 1~9 그 번호의 탭, x 탭 닫기"
 keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal 탭)"
@@ -5736,11 +5766,11 @@ for w in "세션 찾기 *f" "캔버스 찾기 *c" "Restore *s" "최근 세션 *r
 done
 has "porchr" || fail "시작 화면 제목 porchr"
 has "┌ 입력" && fail "시작 화면에는 입력창이 없다"
-has "세션을 연다" && fail "시작 화면은 welcome이 아니다"
+has_flat "세션을 연다" && fail "시작 화면은 welcome이 아니다"
 text "s"; wait_for "되살릴 화면이 없다" || fail "남긴 화면이 없으면 s는 알리기만"
 has "Restore" || fail "s가 알리기만 하면 시작 화면 그대로"
 pass "시작 화면: 제목과 한 글자 키 메뉴, 입력창 없음, 남긴 화면이 없으면 s는 알리기만"
-text "n"; wait_for "세션을 연다" || fail "n: welcome"
+text "n"; wait_flat "세션을 연다" || fail "n: welcome"
 wait_for "┌ 입력" || fail "n 뒤에는 입력창"
 keys i; text "첫 세션 .porchr/canvas/startdoc.md"; keys Enter
 wait_for "$TE" || fail "welcome의 첫 글로 새 세션"
@@ -5748,7 +5778,7 @@ keys Escape; keys C-k; sleep 0.2
 text "/startdoc"; keys Enter; sleep 0.2; text "gf"
 wait_for "되살릴 캔버스" || fail "gf: 캔버스를 오른쪽 window에"
 keys C-h; sleep 0.2
-keys Space; keys Tab; keys Tab; wait_for "세션을 연다" || fail "새 탭 (welcome)"
+keys Space; keys Tab; keys Tab; wait_flat "세션을 연다" || fail "새 탭 (welcome)"
 keys i; text "둘째 세션"; keys Enter
 wait_for "❯ 둘째 세션" || fail "둘째 탭의 새 세션"
 wait_for "$TE" || fail "둘째 탭의 턴"
@@ -5833,7 +5863,7 @@ pass "normal 조작: 같은 시작 화면 키 (s 되살리기)"
 keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal 되살린 뒤)"
 ui --cwd "'$SD'"
 wait_for "Restore" || fail "normal 시작 화면 (n)"
-text "n"; wait_for "세션을 연다" || fail "normal n: welcome"
+text "n"; wait_flat "세션을 연다" || fail "normal n: welcome"
 wait_for "┌ 입력" || fail "normal n 뒤 입력창"
 text "q"; sleep 0.3; has "\[ui 끝남\]" && fail "welcome 입력창에서 q는 글자다"
 pass "normal 조작: n은 welcome (입력창에 바로 쓴다)"
