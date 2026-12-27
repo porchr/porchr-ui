@@ -36,6 +36,9 @@ trash.deleted:
 trash.emptied:
   en: "Emptied the trash: %{n} session(s), %{size}"
   ko: "휴지통을 비웠다: %{n}개, %{size}"
+trash.gone:
+  en: "That session is no longer in the trash (nothing was deleted)"
+  ko: "그 세션은 이제 휴지통에 없다 (지운 것이 없다)"
 trash.left:
   en: "Could not delete %{n} trash item(s) (%{entry}: %{error})"
   ko: "휴지통의 %{n}개를 지우지 못했다 (%{entry}: %{error})"

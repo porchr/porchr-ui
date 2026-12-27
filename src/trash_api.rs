@@ -15,6 +15,7 @@
 use crate::overlay::Confirm;
 use crate::pasteevent::human_size;
 use crate::state::{Effect, UiState};
+use crate::wins::WinName;
 use porchr_client::mux::MuxClient;
 use porchr_proto::rpc::{code, method, TrashEmptyFailed, TrashEmptyParams, TrashEmptyResult, TrashEntry, TrashListResult, TrashRef, TrashRestoreResult};
 use serde_json::{json, Value};
@@ -24,8 +25,8 @@ use serde_json::{json, Value};
 pub enum Job {
     Restore { entry: String, label: String },
     Delete { entry: String, label: String },
-    /// 모두 비우기의 첫 걸음: 휴지통을 새로 읽는다 (답이 오면 확인 창)
-    AskAll,
+    /// 모두 비우기의 첫 걸음: 휴지통을 새로 읽는다 (답이 오면 확인 창). `from`: 부를 때 포커스가 있던 창
+    AskAll { from: WinName },
     /// 확인 창에 보인 항목들
     DeleteAll { entries: Vec<String> },
 }
@@ -43,7 +44,7 @@ pub async fn run(client: &MuxClient, job: &Job) -> anyhow::Result<Done> {
     match job {
         Job::Restore { entry, .. } => client.call_as(method::TRASH_RESTORE, TrashRef { entry: entry.clone() }).await.map(Done::Restored),
         Job::Delete { entry, .. } => delete(client, std::slice::from_ref(entry)).await.map(Done::Emptied),
-        Job::AskAll => list(client).await.map(Done::Listed),
+        Job::AskAll { .. } => list(client).await.map(Done::Listed),
         Job::DeleteAll { entries } => delete(client, entries).await.map(Done::Emptied),
     }
 }
@@ -127,7 +128,7 @@ impl UiState {
                 self.trash_confirm(t!("trash.delete_title").into_owned(), line, Job::Delete { entry, label }, cb);
                 Ok(vec![])
             }
-            ("trash.empty", None, true) => Ok(vec![Effect::Trash { job: Job::AskAll, cb }]),
+            ("trash.empty", None, true) => Ok(vec![Effect::Trash { job: Job::AskAll { from: self.focus }, cb }]),
             // 하나인지 모두인지 모호하면 (둘 다·둘 다 없음) 아무것도 지우지 않는다
             _ => Err(t!("plugin.action_arg_missing", name = name, arg = "entry").into_owned()),
         }
@@ -146,13 +147,14 @@ impl UiState {
         });
     }
 
-    /// 모두 비우기: 새로 읽은 휴지통을 확인 창에 보인다. 띄웠으면 true (콜백은 답한 뒤에). 비었거나 그사이 다른 확인 창이 떴으면 하지 않는다
-    fn trash_ask_all(&mut self, l: TrashListResult, cb: Option<u64>) -> bool {
+    /// 모두 비우기: 새로 읽은 휴지통을 확인 창에 보인다. 띄웠으면 true (콜백은 답한 뒤에). 비었거나, 읽는 동안 사용자가 그 창을 떠났거나
+    /// (닫고 글을 쓰는 중에 확인 창을 만나지 않게) 다른 확인 창이 떴으면 하지 않는다
+    fn trash_ask_all(&mut self, from: WinName, l: TrashListResult, cb: Option<u64>) -> bool {
         if l.entries.is_empty() {
             self.notify(t!("trash.already_empty"));
             return false;
         }
-        if self.confirm.is_some() {
+        if self.confirm.is_some() || self.focus != from {
             return false;
         }
         let line = t!("trash.empty_line", n = l.entries.len(), size = size(l.total_bytes));
@@ -165,7 +167,8 @@ impl UiState {
     pub(crate) fn trash_done(&mut self, job: &Job, cb: Option<u64>, result: Result<Done, String>) -> Option<(bool, Value)> {
         Some(match result {
             Ok(Done::Listed(l)) => {
-                if self.trash_ask_all(l, cb) {
+                let from = if let Job::AskAll { from } = job { *from } else { self.focus };
+                if self.trash_ask_all(from, l, cb) {
                     return None;
                 }
                 (false, Value::Null)
@@ -188,6 +191,12 @@ impl UiState {
             }
             Ok(Done::Emptied(r)) => {
                 self.trash = None;
+                if r.removed.is_empty() && r.failed.is_empty() {
+                    // 묻는 동안 다른 곳에서 되살리거나 지웠다: 지운 것이 없으니 지웠다고 하지 않는다
+                    let m = t!("trash.gone").into_owned();
+                    self.warn(m.clone());
+                    return Some((false, json!(m)));
+                }
                 if !r.removed.is_empty() {
                     match job {
                         Job::Delete { label, .. } => self.notify(t!("trash.deleted", name = label, size = size(r.bytes))),
@@ -259,10 +268,11 @@ mod tests {
         assert_eq!(s.confirm_answer(ConfirmOutcome::Yes), vec![Effect::Trash { job: one.clone(), cb: Some(8) }], "콜백은 다 지운 뒤에");
 
         // 모두: 새로 읽은 목록으로 묻고, 보인 항목만 지운다
-        assert_eq!(s.trash_action("trash.empty", &json!({ "all": true }), Some(9)), Ok(vec![Effect::Trash { job: Job::AskAll, cb: Some(9) }]));
+        assert_eq!(s.trash_action("trash.empty", &json!({ "all": true }), Some(9)), Ok(vec![Effect::Trash { job: Job::AskAll { from: WinName::INPUT }, cb: Some(9) }]));
+        let ask = Job::AskAll { from: WinName::INPUT };
         assert!(s.confirm.is_none());
         let fresh = TrashListResult { entries: vec![entry("bbbb2222-2", None, 10), entry("cccc3333", None, 10)], total_bytes: 20 };
-        assert_eq!(s.trash_done(&Job::AskAll, Some(9), Ok(Done::Listed(fresh))), None, "콜백은 답한 뒤에");
+        assert_eq!(s.trash_done(&ask, Some(9), Ok(Done::Listed(fresh))), None, "콜백은 답한 뒤에");
         assert_eq!(s.confirm.as_ref().map(|c| (c.title.as_str(), c.lines[0].as_str())), Some((" 휴지통 비우기 ", "· 휴지통의 세션 2개 모두 (1 KB)")));
         let all = Job::DeleteAll { entries: vec!["bbbb2222-2".into(), "cccc3333".into()] };
         assert_eq!(s.confirm_answer(ConfirmOutcome::Yes), vec![Effect::Trash { job: all.clone(), cb: Some(9) }]);
@@ -274,6 +284,8 @@ mod tests {
         let (ok, v) = s.trash_done(&all, None, Ok(Done::Emptied(TrashEmptyResult { removed: vec!["x".into()], bytes: 10, failed }))).unwrap();
         assert_eq!((ok, v["failed"][0]["message"].as_str()), (false, Some("권한 없음")));
         assert!(notice(&s).contains("1개를 지우지 못했다") && notice(&s).contains("권한 없음"), "{}", notice(&s));
+        let (ok, _) = s.trash_done(&one, None, Ok(Done::Emptied(TrashEmptyResult::default()))).unwrap();
+        assert_eq!((ok, notice(&s)), (false, "그 세션은 이제 휴지통에 없다 (지운 것이 없다)"));
     }
 
     /// 하나인지 모두인지 모호하면 지우지 않는다. 빈 휴지통은 묻지 않는다. 그사이 뜬 다른 확인 창을 덮지 않는다. 읽은 적이 없는 항목도 묻는다
@@ -284,15 +296,19 @@ mod tests {
             assert!(s.trash_action("trash.empty", &bad, None).is_err(), "{bad}");
             assert!(s.confirm.is_none(), "{bad}");
         }
-        assert_eq!(s.trash_done(&Job::AskAll, Some(3), Ok(Done::Listed(TrashListResult::default()))), Some((false, Value::Null)));
+        let ask = Job::AskAll { from: WinName::INPUT };
+        assert_eq!(s.trash_done(&ask, Some(3), Ok(Done::Listed(TrashListResult::default()))), Some((false, Value::Null)));
         assert_eq!((s.confirm.is_none(), notice(&s)), (true, "휴지통이 비어 있다"));
         s.confirm_delete(vec!["s".into()]);
         let other = s.confirm.clone();
         assert!(other.is_some());
         let one = TrashListResult { entries: vec![entry("aaaa1111-1", None, 1)], total_bytes: 1 };
-        assert_eq!(s.trash_done(&Job::AskAll, Some(3), Ok(Done::Listed(one))), Some((false, Value::Null)));
+        assert_eq!(s.trash_done(&ask, Some(3), Ok(Done::Listed(one.clone()))), Some((false, Value::Null)));
         assert_eq!(s.confirm, other);
         s.confirm = None;
+        s.focus = WinName::TRANSCRIPT;
+        assert_eq!(s.trash_done(&ask, Some(3), Ok(Done::Listed(one))), Some((false, Value::Null)));
+        assert!(s.confirm.is_none(), "읽는 동안 그 창을 떠났다");
         s.trash = None;
         s.trash_action("trash.empty", &json!({ "entry": "cccc3333-3" }), None).unwrap();
         assert_eq!(s.confirm.take().map(|c| c.lines[0].clone()).as_deref(), Some("· cccc3333"));
@@ -304,7 +320,7 @@ mod tests {
         let m = failed_text(Some(code::METHOD_NOT_FOUND), "모르는 메서드");
         assert!(m.contains("옛 코어"), "{m}");
         let m = failed_text(Some(code::TRASH_NOT_FOUND), "없는 항목");
-        let (ok, v) = s.trash_done(&Job::AskAll, None, Err(m)).unwrap();
+        let (ok, v) = s.trash_done(&Job::AskAll { from: WinName::INPUT }, None, Err(m)).unwrap();
         assert_eq!((ok, v.as_str(), notice(&s)), (false, Some("휴지통: 없는 항목"), "휴지통: 없는 항목"));
     }
 }

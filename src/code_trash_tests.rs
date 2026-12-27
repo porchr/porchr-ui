@@ -136,7 +136,7 @@ fn the_last_row_empties_everything() {
     assert!(t.press("<Up><Down><Down><C-r><C-e>").is_empty());
     assert!(t.st.confirm.is_none());
     let (job, cb) = one_job(t.press("<CR>"));
-    assert_eq!(job, Job::AskAll);
+    assert_eq!(job, Job::AskAll { from: WinName::intern("ui_select") });
     assert_eq!(t.st.trash_done(&job, cb, Ok(Done::Listed(trash()))), None);
     let scr = t.frame();
     assert!(scr.contains(" 휴지통 비우기 ") && scr.contains("· 휴지통의 세션 2개 모두 (4.0 MB)"), "{scr}");
@@ -163,7 +163,11 @@ fn a_refused_action_frees_the_window() {
     let mut t = open();
     let (_, cb) = one_job(t.press("<C-r>"));
     let more = t.h.callback(cb.unwrap(), false, Some(serde_json::json!("끊겼다")), &mut t.st);
-    answer_list(&mut t, &more, trash());
+    // 다시 읽기도 실패한다: 있던 줄을 지우지 않는다
+    let id = more.iter().find_map(|e| if let Effect::Fetch { id, .. } = e { Some(*id) } else { None }).expect("다시 읽기");
+    t.h.callback(id, false, Some(serde_json::json!("끊겼다")), &mut t.st);
+    t.frame();
+    assert_eq!(list_window(&t.h).unwrap().1.len(), 3);
     assert!(matches!(one_job(t.press("<C-r>")).0, Job::Restore { .. }));
 }
 
