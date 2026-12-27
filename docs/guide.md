@@ -455,7 +455,7 @@ cargo build && cargo test
 
 ## Not yet
 
-- Agents other than Claude Code (Codex, Grok, …)
+- Agents other than Claude Code, Grok and Antigravity (Codex, …)
 - native-mode sessions: an agent's own TUI shown in a terminal widget
 - Agent faces: animals (cat, dog, bird) showing the agent's state with kitty graphics animation
 - A stable plugin API, plugin registration, install commands and a marketplace

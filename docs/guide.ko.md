@@ -455,7 +455,7 @@ cargo build && cargo test
 
 ## 아직 없는 것
 
-- Claude Code 말고 다른 에이전트 (Codex, Grok 등)
+- Claude Code, Grok, Antigravity 말고 다른 에이전트 (Codex 등)
 - native 모드 세션: 에이전트의 원래 TUI를 터미널 위젯으로 보이기
 - 에이전트 표정: 동물(고양이, 강아지, 새)이 에이전트 상태를 kitty 그래픽 애니메이션으로 보인다
 - 안정판 플러그인 API, 플러그인 등록, 설치 명령, 마켓플레이스

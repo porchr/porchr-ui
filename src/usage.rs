@@ -75,6 +75,7 @@ pub(crate) fn agent_label(agent: &str) -> String {
     match agent {
         "claude" => "Claude Code".into(),
         "grok" => "Grok".into(),
+        "antigravity" => "Antigravity".into(),
         other => other.to_string(),
     }
 }

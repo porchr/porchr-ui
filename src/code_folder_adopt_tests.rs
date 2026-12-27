@@ -643,6 +643,18 @@ fn a_new_session_with_a_picked_agent() {
     assert!(scr.contains("Claude Code") && scr.contains("1.0.116 · 기본") && scr.contains("1.0.116 · 로그인 안 됨"), "{scr}");
     assert!(scr.lines().any(|l| l.contains("❯ ") && l.contains("Grok")), "커서는 기본이 아닌 첫 줄: {scr}");
     assert_eq!(t.press("<CR>"), vec![Effect::NewAgentSession { agent: "grok".into(), cwd: None }]);
+    // 찾지 못한 에이전트는 맨 아래로: 처음 커서는 찾은 것에
+    let mut st = state(true);
+    st.agents.set_all(
+        vec![status("antigravity", "Antigravity", false, None), status("claude", "Claude Code", true, Some(true)), status("grok", "Grok", true, Some(true))],
+        None,
+        "claude",
+    );
+    let mut t = T::new(false, None, st);
+    t.run("session.new_agent");
+    let scr = t.frame();
+    let at = |name: &str| scr.lines().position(|l| l.contains(name)).unwrap();
+    assert!(at("Claude Code") < at("❯ Grok") && at("Grok") < at("Antigravity"), "{scr}");
     let mut t = T::new(false, None, state(false));
     t.run("session.new_agent");
     assert!(t.press("<CR>").is_empty());
