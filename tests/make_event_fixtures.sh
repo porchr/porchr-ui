@@ -14,8 +14,8 @@ OUT="$UI_ROOT/fixtures/events"
 mkdir -p "$OUT"
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state" PORCHR_DATA_DIR="$TMP/data" PORCHR_CONFIG="$TMP/config.toml"
 export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
-# 코어가 뜰 때의 grok 확인이 사용자의 grok을 띄우지 않게 (grok은 e2e_grok.sh가 본다)
-export PORCHR_GROK_BIN=/no-such-dir/grok
+# 코어가 뜰 때의 확인이 사용자의 grok·agy를 띄우지 않게 (코어의 e2e_grok.sh·e2e_antigravity.sh가 본다)
+export PORCHR_GROK_BIN=/no-such-dir/grok PORCHR_ANTIGRAVITY_BIN=/no-such-dir/agy
 trap '"$BIN" stop >/dev/null 2>&1 || true' EXIT
 
 answer() {  # 권한 요청이 올 때까지 기다렸다가 답한다

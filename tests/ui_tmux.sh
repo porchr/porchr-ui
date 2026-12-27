@@ -89,8 +89,8 @@ CORE_KEEP='[core]\non_ui_quit = "keep"\n'
 KO='lang = "ko"\n'"$CORE_KEEP"
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
-# 코어가 뜰 때의 grok 확인이 사용자의 grok을 띄우지 않게 (grok은 e2e_grok.sh가 본다)
-export PORCHR_GROK_BIN=/no-such-dir/grok
+# 코어가 뜰 때의 확인이 사용자의 grok·agy를 띄우지 않게 (코어의 e2e_grok.sh·e2e_antigravity.sh가 본다)
+export PORCHR_GROK_BIN=/no-such-dir/grok PORCHR_ANTIGRAVITY_BIN=/no-such-dir/agy
 # HOME은 빈 시험 폴더로: 코어는 claude를 이어 가기 전에 Claude Code 기록(claude가 보는 HOME/.claude)에 그 대화가 있는지, 다른 곳에서
 # 열려 있는지 본다 (이어받기·fork). 진짜 ~/.claude를 읽으면 가짜 세션은 기록이 없어 이어 가지 못한다 (기록 폴더가 없으면 "모름"으로 띄운다)
 export HOME="$TMP/home"; mkdir -p "$HOME"
@@ -5924,6 +5924,40 @@ grep -q "아직안된다" "$FAKE_GROK_DIR/requests.jsonl" || fail "답한 뒤 �
 pass "권한 모드를 아직 묻지 못한 세션이면 글을 보내기 전에 묻고, 글은 입력창에 남는다"
 "$BIN" stop > /dev/null
 export PORCHR_GROK_BIN=/no-such-dir/grok
+
+# --- Antigravity (porchr#88): 처음 실행 창과 그 CLI의 경고, 자기 이름의 모드(accept-edits)도 머리줄과 모델 창에 색과 글리프로, 턴 중의 모드
+#     바꾸기는 거절 글이 뜨고 머리줄은 그대로 ---
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
+export PORCHR_SOCKET="$TMP/core-agy.sock" PORCHR_STATE_DIR="$TMP/state-agy" PORCHR_ANTIGRAVITY_BIN="$CORE/tests/fake_agy.py" FAKE_AGY_DIR="$TMP/fake-agy"
+printf "$KO" > "$PORCHR_CONFIG"
+AYD="$TMP/agy-work"; mkdir -p "$AYD" "$FAKE_AGY_DIR"; answered
+SA="$("$BIN" new --cwd "$AYD")"
+"${TM[@]}" new-session -d -s ui -x 120 -y 36 "exec bash --noprofile --norc"
+ui "$SA" --plugin "'$NVIM'"
+wait_for "┌ 입력" || fail "켜기 (Antigravity)"
+keys Escape; keys Space; text "fA"
+wait_for "새 세션 · 에이전트 고르기" || fail "에이전트 고르기 창"
+wait_for "Antigravity .*1.6.4" || fail "이름과 판"
+has "❯ Antigravity" || fail "커서는 찾은 첫 에이전트"
+keys Enter
+wait_for "antigravity를 어떤 권한 모드로 띄울까" || fail "그 에이전트의 처음 실행 창"
+has "Auto-approve all tool permission requests" && has "Only do this in a sandboxed" || fail "그 에이전트의 경고"
+has "--permission-mode" && fail "agy에는 없는 인자다"
+text "1"; keys Enter; wait_for_gone "처음 실행" || fail "답하면 닫힌다"
+text "i"; text "twice"; keys Enter; wait_for "sleep 1" || fail "도는 턴"
+keys Escape; keys BTab; wait_for "턴이 끝난 뒤에 바꾸거나" || fail "턴 중의 모드 바꾸기는 거절한다"
+has "⏸ manual" || fail "머리줄은 그대로다"
+wait_for "❯ 1. Allow" || fail "그 턴은 묻는 모드로 끝까지"
+sleep 0.6; text "1"; wait_for "둘째도 했다" || fail "허용"
+wait_for "· idle" || fail "턴이 끝났다"
+keys Escape; keys BTab; wait_for "⏵⏵ accept-edits" || fail "턴 사이에는 바꾼다"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "모델 창"
+has "│ Antigravity " && has "Gemini Hydrogen" || fail "그 에이전트의 이름과 모델"
+has "⏵⏵ accept-edits" || fail "모델 창의 지금 모드"
+keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "┌ 모델·effort" || fail "모델 창 닫기"; }
+pass "Antigravity: 처음 실행 창, 자기 이름의 모드, 턴 중의 모드 바꾸기는 거절"
+"$BIN" stop > /dev/null
+export PORCHR_ANTIGRAVITY_BIN=/no-such-dir/agy
 
 UI_TMUX_PASSED=1
 echo "PASS"
