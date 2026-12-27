@@ -598,6 +598,8 @@ pub struct PermissionItem {
     pub message: Option<String>,
     /// 거절하며 쓴 말이 에이전트에 가지 않았다 (`sentMessage`가 없다: 거절에 글을 실을 길이 없는 에이전트)
     pub unsent: bool,
+    /// 거절하며 쓴 말은 이 턴이 끝난 뒤 다음 글로 간다 (`sentAfterTurn`): 여기에는 그 말을 보이지 않는다 (보낸 글로 보인다)
+    pub sent_later: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1352,6 +1354,7 @@ impl Transcript {
                     by: None,
                     message: None,
                     unsent: false,
+                    sent_later: false,
                 }));
                 self.pending.push(Ask::Permission(request));
             }
@@ -1377,7 +1380,8 @@ impl Transcript {
                     p.option_id = r.option_id.clone();
                     p.by = Some(r.by.clone());
                     p.message = r.message.clone();
-                    p.unsent = r.decision == porchr_proto::Decision::Deny && r.message.is_some() && r.sent_message.is_none();
+                    p.sent_later = r.sent_after_turn;
+                    p.unsent = r.decision == porchr_proto::Decision::Deny && r.message.is_some() && r.sent_message.is_none() && !r.sent_after_turn;
                 }
                 self.pending.retain(|p| p.request_id() != r.request_id);
             }

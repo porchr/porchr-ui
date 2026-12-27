@@ -294,6 +294,9 @@ view.waiting:
 view.decision_rejected:
   en: "→ Rejected (%{who})%{why}"
   ko: "→ 거절 (%{who})%{why}"
+view.reason_sent_later:
+  en: "What you wrote goes to %{cli} as your next message, after this turn"
+  ko: "쓴 말은 이 턴이 끝나면 %{cli}에 다음 글로 간다"
 view.reason_not_sent:
   en: "%{cli} takes no text with a rejection: this did not reach it. Send it as your next message"
   ko: "거절에 글을 실을 수 없어 %{cli}에는 가지 않았다. 이어서 말하려면 다음 글로 보낸다"
