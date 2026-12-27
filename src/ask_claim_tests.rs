@@ -156,7 +156,7 @@ fn only_the_front_request_shown_now_is_answered() {
     let id = st.transcript.pending[0].request_id().to_string();
     h.lua.load("last = {}; last.ok, last.why = porchr.ask.respond('다른-요청', { option_id = 'allow' })").exec().unwrap();
     assert_eq!(last(h).0, Some(false));
-    push(&mut st, porchr_proto::EventBody::PermissionResolved(PermissionResolved { request_id: id.clone(), decision: Decision::Allow, option_id: Some("allow".into()), by: "porchr-ui".into(), message: None, sent_message: None }));
+    push(&mut st, porchr_proto::EventBody::PermissionResolved(PermissionResolved { request_id: id.clone(), decision: Decision::Allow, option_id: Some("allow".into()), by: "porchr-ui".into(), message: None, sent_message: None , sent_after_turn: false}));
     frame(h, &mut st);
     h.lua.load(format!("last = {{}}; last.ok, last.why = porchr.ask.respond('{id}', {{ option_id = 'allow' }})")).exec().unwrap();
     assert_eq!(last(h).0, Some(false), "답한 요청");

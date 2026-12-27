@@ -3962,7 +3962,7 @@ fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow>
     let mark = marker(cx, width, || serde_json::json!({ "block": "permission", "variant": variant, "decided": decided }), &format!("{} ", icons::get(icon)), hl(Hl::Asking), Some(Hl::Asking.name()), Some(icon));
     let mut v = head_rows(mark, &head, width, hl(Hl::Asking));
     let who = p.by.clone().unwrap_or_default();
-    let why = p.message.clone().map(|m| format!(" {m}")).unwrap_or_default();
+    let why = p.message.clone().filter(|_| !p.sent_later).map(|m| format!(" {m}")).unwrap_or_default();
     // "이번 세션 동안 허용"처럼 한 번이 아닌 답을 골랐으면 그 이름을 보여 준다
     let chosen = p.option_id.as_ref().and_then(|id| p.request.options.iter().find(|o| &o.option_id == id));
     // 잡아 둔 글·흐름의 문의 답은 코어가 준 이름 그대로 (전한다, 보고를 고쳐서 승인)
@@ -3978,6 +3978,9 @@ fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow>
         Some(Decision::Unknown) => (t!("view.decision_ended", who = who, why = why).into_owned(), dim()),
     };
     v.extend(prefixed_rows("  ", &text, width, style, style));
+    if p.sent_later {
+        v.extend(prefixed_rows("  ", &t!("view.reason_sent_later", cli = agent_display(cx)), width, dim(), dim()));
+    }
     // 코어가 답하는 것(잡아 둔 글, 흐름의 문)과 이 칸이 생기기 전의 Claude 기록은 뺀다
     if p.unsent && !held && !gate && cx.agent() != "claude" {
         v.extend(prefixed_rows("  ", &t!("view.reason_not_sent", cli = agent_display(cx)), width, dim(), dim()));
@@ -6160,6 +6163,7 @@ pub(crate) mod tests {
             by: "porchr-ui".into(),
             message: None,
             sent_message: None,
+            sent_after_turn: false,
         }));
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains("→ 보고를 고쳐서 승인 (porchr-ui)"), "답은 코어가 준 이름 그대로\n{scr}");
@@ -6254,6 +6258,7 @@ pub(crate) mod tests {
             by: "porchr-ui".into(),
             message: None,
             sent_message: None,
+            sent_after_turn: false,
         }));
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains("→ 전한다 (porchr-ui)"), "답은 코어가 준 이름 그대로\n{scr}");
@@ -6262,6 +6267,34 @@ pub(crate) mod tests {
         let mut me = info(&s.session_id, SessionState::Running, 1, 1);
         me.queued_messages = 2;
         s.sessions.set_all(vec![me]);
+    }
+
+    /// 거절하며 쓴 말: 다음 글로 가면 여기에는 언제 가는지만 (그 말은 보낸 글로 한 번 보인다), 갈 길이 없으면 말과 가지 않았다는 것
+    #[test]
+    fn words_written_with_a_rejection_show_once() {
+        use porchr_proto::{PermissionRequest, PermissionResolved, ToolCallUpdate};
+        for later in [true, false] {
+            let mut s = state_with("multiturn", false);
+            let mut me = crate::sessions::tests::info(&s.session_id.clone(), SessionState::Running, 1, 1);
+            me.agent = "grok".into();
+            s.sessions.set_all(vec![me]);
+            let tool_call = ToolCallUpdate { tool_call_id: "c1".into(), title: Some("셸".into()), ..Default::default() };
+            push(&mut s, EventBody::PermissionRequest(PermissionRequest { request_id: "p1".into(), tool_call, options: vec![], meta: None }));
+            push(&mut s, EventBody::PermissionResolved(PermissionResolved {
+                request_id: "p1".into(),
+                decision: Decision::Deny,
+                option_id: None,
+                by: "porchr-ui".into(),
+                message: Some("다른 길로 해 줘".into()),
+                sent_message: None,
+                sent_after_turn: later,
+            }));
+            let scr = screen(&mut s, 100, 40);
+            assert!(scr.contains("→ 거절 (porchr-ui)"), "{scr}");
+            assert_eq!(scr.contains("다른 길로 해 줘"), !later, "{scr}");
+            assert_eq!(scr.contains("쓴 말은 이 턴이 끝나면"), later, "{scr}");
+            assert_eq!(scr.contains("가지 않았다"), !later, "{scr}");
+        }
     }
 
     pub(crate) fn bg_list(v: Vec<porchr_proto::BackgroundTask>) -> EventBody {

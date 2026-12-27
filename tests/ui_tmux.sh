@@ -5841,7 +5841,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 
 # --- 다른 에이전트 (porchr#87): <leader>fA로 에이전트를 골라 새 세션을 연다 (<leader>fn은 기본 에이전트로 바로). 그 에이전트의 권한 모드를 아직
 #     고르지 않았으면 처음 실행 창이 그때 뜬다 (켤 때는 기본 에이전트만 묻는다). 권한 요청은 "이번만 허용"이 맨 앞이고, 거절에 글을 실을 수 없는
-#     에이전트면 그 글이 가지 않았다고 보인다. Shift+Tab은 프로세스를 닫고 다음 글이 고른 모드로 이어 띄운다. 모델 창의 이름·권한 모드도 그
+#     에이전트면 쓴 말은 그 턴 뒤 다음 글로 한 번만 보인다. Shift+Tab은 프로세스를 닫고 다음 글이 고른 모드로 이어 띄운다. 모델 창의 이름·권한 모드도 그
 #     에이전트의 것이다. sub는 그 main과 같은 에이전트 ---
 "${TM[@]}" kill-server > /dev/null 2>&1 || true
 "$BIN" stop > /dev/null 2>&1 || true
@@ -5869,9 +5869,11 @@ has "2. always allow" || fail "그다음이 늘 허용"
 has "Grok 4.7" && has "manual" || fail "머리줄의 모델·권한 모드"
 sleep 0.6; text "4"; wait_for "거절 이유" || fail "거절하고 할 말 쓰기"
 text "다른 길로"; keys Enter
-wait_for "→ 거절 (porchr-ui) 다른 길로" || fail "거절"
-wait_for "Grok에는 가지 않았다" || fail "거절에 쓴 글이 가지 않은 것을 알린다"
-pass "에이전트 골라 새 세션: 그 에이전트의 처음 실행 창, 권한 요청의 차례, 가지 않은 거절 글"
+wait_for "→ 거절 (porchr-ui)" || fail "거절"
+wait_for "쓴 말은 이 턴이 끝나면 Grok에 다음 글로 간다" || fail "거절에 쓴 말이 언제 가는지"
+wait_for "❯ 다른 길로" || fail "거절한 턴이 끝나면 다음 글로 보낸다"
+[ "$("${TM[@]}" capture-pane -p -t ui | grep -c "다른 길로")" = 1 ] || fail "쓴 말은 보낸 글로 한 번만 보인다"
+pass "에이전트 골라 새 세션: 그 에이전트의 처음 실행 창, 권한 요청의 차례, 거절하며 쓴 말은 다음 글로"
 wait_for "· idle" || fail "턴이 끝났다"
 keys Escape; keys BTab; wait_for "⏵⏵ auto" || fail "Shift+Tab: auto"
 text "i"; text "tool"; keys Enter; wait_for "했다" || fail "auto로 이어 띄운다"
