@@ -1662,7 +1662,7 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     let w = area.width.saturating_sub(4).clamp(24, 88).min(area.width);
     let inner_w = w.saturating_sub(4).max(1) as usize;
     // 늘 보일 것: 제목, 읽지 못한 것·설정 파일이 이긴다는 것, 셋과 경고, 키 안내
-    let title = styled_lines(&t!("view.setup_question", agent = info.agent), inner_w, min_bold());
+    let title = styled_lines(&t!("view.setup_question", agent = as_object(&info.agent)), inner_w, min_bold());
     let intro = styled_lines(&t!("view.setup_intro", agent = info.agent), inner_w, min_dim());
     let mut notes: Vec<Line> = vec![];
     for e in &info.errors {
@@ -3978,6 +3978,10 @@ fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow>
         Some(Decision::Unknown) => (t!("view.decision_ended", who = who, why = why).into_owned(), dim()),
     };
     v.extend(prefixed_rows("  ", &text, width, style, style));
+    // 코어가 답하는 것(잡아 둔 글, 흐름의 문)과 이 칸이 생기기 전의 Claude 기록은 뺀다
+    if p.unsent && !held && !gate && cx.agent() != "claude" {
+        v.extend(prefixed_rows("  ", &t!("view.reason_not_sent", cli = agent_display(cx)), width, dim(), dim()));
+    }
     // 잡아 둔 글은 글 전부를 대화에 남긴다 (무엇을 전했나·버렸나)
     if held {
         if let Some(text) = permission_text(&p.request) {
@@ -4535,6 +4539,15 @@ fn spec_outcome(o: &porchr_proto::AgentSpecChanged, head: &str, cli: &str) -> (S
         }
         _ => (head.to_string(), false),
     }
+}
+
+/// 한국어 글이면 이름 뒤에 을·를 (`claude를`, `grok을`): 영어 이름의 끝 글자가 모음이면 를
+fn as_object(name: &str) -> String {
+    if porchr_client::lang::current() != porchr_proto::Lang::Ko {
+        return name.to_string();
+    }
+    let vowel = name.chars().last().is_some_and(|c| "aeiouy".contains(c.to_ascii_lowercase()));
+    format!("{name}{}", if vowel { "를" } else { "을" })
 }
 
 /// 에이전트 이름의 보이는 글 (`claude` → Claude Code). 이 세션의 에이전트 (이어받기·앞 대화는 그 CLI의 것)
