@@ -585,6 +585,13 @@ fn setup_window_lists_three_without_a_choice_and_shows_the_agent_warning() {
     assert_eq!(crate::setup_api::get(&t.st.setup)["esc"], "later");
     t.press("2");
     assert!(t.frame().contains("❯ 2. auto"));
+    assert!(scr.contains("--permission-mode로 넘긴다"), "{scr}");
+    // 그 인자가 없는 CLI. 이름 뒤의 를·을: codex는 코덱스
+    let mut codex = setup_info();
+    codex.agent = "codex".into();
+    t.st.setup_show(codex, true, false);
+    let scr = t.frame();
+    assert!(scr.contains("codex를 어떤 권한 모드로 띄울까") && scr.contains("porchr가 codex의 세션을 열 때마다 이 모드로 건다") && !scr.contains("--permission-mode"), "{scr}");
     let mut info = setup_info();
     info.answer = Some("auto".into());
     info.config_value = Some("plan".into());

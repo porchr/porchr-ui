@@ -371,6 +371,15 @@ fn session_info_rows_values_and_cursor() {
     assert!(!rows.iter().any(|r| r[0].contains("spec")), "정한 spec이 없으면 spec 줄도 없다");
     assert_eq!(row("대화 압축"), "0번 (/compact·자동 압축, 이 porchr 세션에서)", "옛 코어·압축이 없으면 0");
     assert_eq!(row("상태"), "쉼");
+    // 이름이 없으면: 첫 질문 뒤에 제목을 짓는 것은 Claude뿐이다
+    for (agent, want) in [("claude", "(없음: 첫 질문을 보내면 claude가 세션 제목을 짓는다)"), ("codex", "(없음)")] {
+        t.press("<Esc>");
+        (t.st.sessions.list[0].title, t.st.sessions.list[0].agent) = (None, agent.into());
+        t.run("session.info");
+        let (_, rows) = list_window(&t.h).expect("세션 정보 창");
+        assert_eq!(rows.iter().find(|r| r[0].contains("이름")).map(|r| r[1].as_str()), Some(want));
+    }
+    (t.st.sessions.list[0].title, t.st.sessions.list[0].agent) = (Some("이름".into()), "claude".into());
     // 압축 횟수, 쉬지만 도는 백그라운드 작업 (porchr#56)
     t.press("<Esc>");
     (t.st.sessions.list[0].compactions, t.st.sessions.list[0].background_task_count) = (3, 2);

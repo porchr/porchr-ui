@@ -402,6 +402,14 @@ fn header_shows_mode_glyph_session_id_and_name() {
         ("default", "⏸ manual", "PermissionDefault"),
         ("manual", "⏸ manual", "PermissionDefault"),
         ("dontAsk", "⏵ dontAsk", "PermissionDefault"),
+        // 모드를 고르지 않은 Codex 세션: 승인 정책/샌드박스/승인하는 쪽. 코어가 묻지 않는 세션으로 보는 것은 bypass와 같은 색
+        ("on-request/danger-full-access/user", "⏵⏵ on-request/danger-full-access/user", "PermissionDanger"),
+        ("on-request/profile:my/wide/user", "⏵⏵ on-request/profile:my/wide/user", "PermissionDanger"),
+        ("on-request/read-only/auto_review", "⏵⏵ on-request/read-only/auto_review", "PermissionAuto"),
+        ("untrusted/workspace-write/user", "⏵⏵ untrusted/workspace-write/user", "PermissionAuto"),
+        ("never/read-only/user", "⏵⏵ never/read-only/user", "PermissionAuto"),
+        ("untrusted/danger-full-access/user", "⏵ untrusted/danger-full-access/user", "PermissionDefault"),
+        ("granular/read-only/user", "⏵ granular/read-only/user", "PermissionDefault"),
     ] {
         s.st.transcript.status.permission_mode = Some(mode.into());
         let (line, t, row) = header(&mut s, 160);
@@ -579,6 +587,7 @@ fn model_counts_like_claude_code() {
     assert_eq!([cd(2 * 86_400 + 5 * 3_600 + 59), cd(2 * 86_400 + 30 * 60), cd(3 * 3_600 + 12 * 60), cd(3 * 3_600 + 30), cd(12 * 60), cd(30), cd(0)], ["2d5h", "2d", "3h12m", "3h", "12m", "0m", "nil"]);
     assert_eq!(eval(r#"m.reset_hl(3599, 0) .. m.reset_hl(3600, 0) .. m.reset_hl(43199, 0) .. m.reset_hl(43200, 0)"#), "ResetSoonResetMidResetMidResetFar");
     assert_eq!(eval(r#"m.effort_hl("low") .. m.effort_hl("medium") .. m.effort_hl("high") .. m.effort_hl("xhigh")"#), "EffortLowEffortMediumEffortHighEffortMax");
+    assert_eq!(eval(r#"m.effort_hl("none") .. m.effort_hl("minimal") .. m.effort_hl("ultra") .. m.effort_hl("persistent")"#), "EffortLowEffortLowEffortMaxEffortMax", "Codex의 이름");
     assert_eq!(eval(r#"m.status_hl("rejected") .. m.status_hl("allowed_warning") .. m.status_hl("allowed")"#), "HeaderAlertUsageHighHeaderText");
     assert_eq!(eval(r#"tostring(m.stale_legacy("five_hour", 1000, 1000 + 5 * 3600 - 1)) .. tostring(m.stale_legacy("five_hour", 1000, 1000 + 5 * 3600)) .. tostring(m.stale_legacy("other", 0, 1e12))"#), "falsetruefalse");
 }

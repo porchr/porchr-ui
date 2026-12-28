@@ -1663,7 +1663,9 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     let inner_w = w.saturating_sub(4).max(1) as usize;
     // 늘 보일 것: 제목, 읽지 못한 것·설정 파일이 이긴다는 것, 셋과 경고, 키 안내
     let title = styled_lines(&t!("view.setup_question", agent = as_object(&info.agent)), inner_w, min_bold());
-    let intro = styled_lines(&t!("view.setup_intro", agent = info.agent), inner_w, min_dim());
+    // `--permission-mode`를 받는 CLI만 그 인자로 넘긴다고
+    let intro = if ["claude", "grok"].contains(&info.agent.as_str()) { t!("view.setup_intro", agent = info.agent) } else { t!("view.setup_intro_other", agent = info.agent) };
+    let intro = styled_lines(&intro, inner_w, min_dim());
     let mut notes: Vec<Line> = vec![];
     for e in &info.errors {
         notes.extend(styled_lines(e, inner_w, min_bold()));
@@ -3130,7 +3132,9 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
                     body.push(Line::styled(t!("view.question_multi").into_owned(), min_dim()));
                 }
             }
-            t!("view.question_title", more = more).into_owned()
+            let agent = s.sessions.get(&s.session_id).map_or("claude", |i| i.agent.as_str());
+            let agent = if agent == "claude" { "Claude".into() } else { crate::usage::agent_label(agent) };
+            t!("view.question_title", agent = agent, more = more).into_owned()
         }
     };
     let mut rest = vec![Line::raw("")];
@@ -4547,12 +4551,12 @@ fn spec_outcome(o: &porchr_proto::AgentSpecChanged, head: &str, cli: &str) -> (S
     }
 }
 
-/// 한국어 글이면 이름 뒤에 을·를 (`claude를`, `grok을`): 영어 이름의 끝 글자가 모음이면 를
+/// 한국어 글이면 이름 뒤에 을·를 (`claude를`, `grok을`, `codex를`): 영어 이름의 끝 글자가 모음이나 x(…스)면 를
 fn as_object(name: &str) -> String {
     if porchr_client::lang::current() != porchr_proto::Lang::Ko {
         return name.to_string();
     }
-    let vowel = name.chars().last().is_some_and(|c| "aeiouy".contains(c.to_ascii_lowercase()));
+    let vowel = name.chars().last().is_some_and(|c| "aeiouxy".contains(c.to_ascii_lowercase()));
     format!("{name}{}", if vowel { "를" } else { "을" })
 }
 
@@ -5524,6 +5528,12 @@ pub(crate) mod tests {
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("색상: 빨강") && scr.contains("→ 답함 (porchr-cli)"), "{scr}");
         assert!(!scr.contains("┌ Claude의 질문"), "답하면 답 창이 닫힌다\n{scr}");
+        let mut s = state_with("question", true);
+        let mut me = crate::sessions::tests::info(&s.session_id, SessionState::Running, 1, 1);
+        me.agent = "codex".into();
+        s.sessions.set_all(vec![me]);
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("┌ Codex의 질문 "), "{scr}");
     }
 
     #[test]
@@ -7798,7 +7808,11 @@ pub(crate) mod tests {
         s.setup_show(info.clone(), true, false);
         let scr = screen(&mut s, 100, 34);
         assert!(scr.contains("┌ 처음 실행 · 권한 모드 "), "{scr}");
-        assert!(scr.contains("claude를 어떤 권한 모드로 띄울까"), "{scr}");
+        assert!(scr.contains("claude를 어떤 권한 모드로 띄울까") && scr.contains("--permission-mode로 넘긴다"), "{scr}");
+        let mut other = state_with("multiturn", false);
+        other.setup_show(AgentSetup { agent: "codex".into(), ..info.clone() }, true, false);
+        let codex = screen(&mut other, 100, 34);
+        assert!(codex.contains("codex를 어떤 권한 모드로 띄울까") && !codex.contains("--permission-mode"), "그 인자가 없는 CLI\n{codex}");
         let at = |t: &str| scr.lines().position(|l| l.contains(t)).unwrap_or_else(|| panic!("{t} 없음\n{scr}"));
         assert!(at("1. manual  묻는다") < at("2. auto  따져 본다") && at("2. auto") < at("3. bypass  묻지 않는다"), "manual → auto → bypass\n{scr}");
         assert!(at("3. bypass") < at("WARNING: Claude Code") && at("WARNING") < at("sandboxed container/VM"), "bypass 아래에 경고 원문\n{scr}");

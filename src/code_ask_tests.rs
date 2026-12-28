@@ -166,6 +166,18 @@ fn answers(e: &[Effect]) -> Option<(porchr_proto::ElicitationAction, BTreeMap<St
     }
 }
 
+/// 질문 창의 제목은 묻는 에이전트의 이름
+#[test]
+fn the_question_title_names_the_agent() {
+    let mut st = state_with("multiturn", false);
+    let mut me = crate::sessions::tests::info(&st.session_id, porchr_proto::SessionState::Running, 1, 1);
+    me.agent = "codex".into();
+    st.sessions.set_all(vec![me]);
+    push(&mut st, EventBody::ElicitationRequest(questions_request()));
+    let scr = T::new(false, st).screen();
+    assert!(scr.contains("┌ Codex의 질문 ─") && !scr.contains("Claude의"), "{scr}");
+}
+
 /// 질문 여럿: 고르기·여러 개 체크(숫자·Space)·수 쓰기(범위 안내)·직접 쓰기·←→·건너뛰기, 마지막에 답을 한 번에
 #[test]
 fn questions_step_through_and_send_answers() {
