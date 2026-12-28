@@ -431,6 +431,8 @@ fn window_keys_effects_and_drawing() {
     let id = e.iter().find_map(|e| match e { Effect::Fetch { id, .. } => Some(*id), _ => None }).unwrap();
     t.h.callback(id, true, Some(json!({ "sessions": [], "unreadable": "폴더 없음" })), &mut t.st);
     assert!(t.frame().contains("기록을 읽지 못했다 (폴더 없음)"), "{}", t.frame());
+    t.w = 60;
+    assert!(t.frame().contains("이어받는다"), "좁아서 접힌 글도 끝까지 보인다: {}", t.frame());
     let (key, _, cwd, ..) = adopt_effect(&t.press("abcd-1<CR>")).expect("친 id");
     assert_eq!((key.as_str(), cwd.as_deref()), ("abcd-1", Some("/w/here")), "기록을 못 읽었으면 지금 폴더");
     // 목록을 받지 못했다 (엔진 글 그대로): 친 글로는 이어받는다

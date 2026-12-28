@@ -6032,7 +6032,8 @@ text "i"; text "in"; keys Enter; wait_for "❯ 1. 허용" || fail "manual로 이
 sleep 0.6; text "1"; wait_for "· idle" || fail "허용"
 text "i"; text "/resume"; keys Enter; keys Enter
 wait_for "Codex의 대화는 이어받지 못한다" || fail "이어받기는 못 한다고"
-has "세션 id를 치고 Enter" && fail "되지 않는 것을 권한다"
+has "길이 없다" || fail "그 까닭까지 다 보인다"
+has "치고 Enter" && fail "되지 않는 것을 권한다"
 keys Escape; wait_for_gone "이어받기 · Codex" || fail "이어받기 창 닫기"
 pass "Codex: 처음 실행 창, 질문 창의 이름, 뒤에 남은 일과 모드 바꾸기, 이어받기는 못 한다고"
 keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (Codex)"

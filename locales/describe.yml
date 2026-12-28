@@ -12,6 +12,9 @@ describe.edit_more:
 describe.command:
   en: "Command: %{command}"
   ko: "명령: %{command}"
+describe.reason:
+  en: "Reason: %{reason}"
+  ko: "까닭: %{reason}"
 describe.diff_new:
   en: "New content, %{n} lines"
   ko: "새 내용 %{n}줄"
