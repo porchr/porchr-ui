@@ -4,7 +4,7 @@
 
 자세한 안내서다. 짧은 판은 [README](../README.ko.md).
 
-porchr-ui는 [porchr](https://github.com/porchr/porchr)의 터미널 UI다. 코딩 에이전트 CLI를 그 CLI의 UI 없이 돌리는 porchr 코어에 붙어서, 모든 에이전트의 대화를 한 모양으로 그린다. 에이전트는 Claude Code, Grok, Antigravity다.
+porchr-ui는 [porchr](https://github.com/porchr/porchr)의 터미널 UI다. 코딩 에이전트 CLI를 그 CLI의 UI 없이 돌리는 porchr 코어에 붙어서, 모든 에이전트의 대화를 한 모양으로 그린다. 에이전트는 Claude Code, Grok, Antigravity, 그리고 시험판 Codex다.
 
 `porchr ui`로 실행한다. [porchr를 설치하면](https://github.com/porchr/porchr/blob/main/docs/guide.ko.md#설치) porchr-ui, 기본 조작 플러그인 [porchr-nvim](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md), 기본 화면 묶음 [porchr-code](https://github.com/porchr/porchr-code/blob/main/README.ko.md)가 켜진 채로 깔려서 기본 조작이 nvim/LazyVim식이다. 처음 실행 창에서 porchr-code의 normal 조작(Claude Code처럼 모드 없이: `porchr-code.keymap`)도 고를 수 있다. **porchr-ui는 엔진이다**: 기능(동작, 코어 읽기, 답이 코어에 가기 전에 지키는 것)을 갖고 대화 글과 입력 글을 그린다. 그 둘레의 화면(배치, 세션 트리, 상태 줄, 답 창, 떠 있는 창, 테마)은 porchr-code의 플러그인이고, 키와 모드는 조작 플러그인 하나가 정한다. 플러그인이 없으면 porchr-ui는 색 없는 최소판으로 돈다.
 
@@ -193,7 +193,7 @@ porchr ui [SESSION] [OPTIONS]
 
 ### 처음 실행 창
 
-- 켤 때 코어(`setup.get`)가 답도 설정 파일 값도 없다고 하면 가운데에 뜬다. 새 세션을 어떤 권한 모드로 띄울지 manual → auto → bypass에서 고른다 (bypass 아래에 Claude Code 경고 원문). porchr는 답을 Claude Code에 `--permission-mode`로 넘기고 Claude Code 설정 파일은 고치지 않는다
+- 켤 때 코어(`setup.get`)가 답도 설정 파일 값도 없다고 하면 가운데에 뜬다. 새 세션을 어떤 권한 모드로 띄울지 manual → auto → bypass에서 고른다 (bypass 아래에 Claude Code 경고 원문). porchr는 답을 Claude Code에 `--permission-mode`로 넘기고 Claude Code 설정 파일은 고치지 않는다. 다른 에이전트면 그 에이전트의 경고와 porchr가 모드를 거는 길을 보인다
 - 처음에는 고른 줄이 없다 (추천 표시 없음): ↑↓·Ctrl+N/P·1~3으로 고른 뒤 Enter. Esc는 아무것도 기억하지 않고 닫는다 (답도 설정 파일 값도 없으면 다음에 켤 때 다시 묻는다. 그동안은 Claude Code 자기 설정. 있으면 그대로다). 창의 안내 줄이 Esc가 하는 일을 보인다. 창이 모든 키를 먼저 받는다
 - 답은 코어가 상태 폴더에 둔다 (`setup.set`). 켤 때 만든 세션도 첫 질문 때 답을 쓴다. 다른 곳에서 답하면 켤 때 뜬 창은 닫힌다
 - 다시 열기: 동작 `setup.permission` (porchr-nvim `<leader>ap`, 내장 키 없음, 셸에서는 `porchr setup`). 지금 답에 `(지금)`, 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 보인다
@@ -457,7 +457,7 @@ cargo build && cargo test
 
 ## 아직 없는 것
 
-- Claude Code, Grok, Antigravity 말고 다른 에이전트 (Codex 등)
+- Claude Code, Grok, Antigravity, Codex 말고 다른 에이전트
 - native 모드 세션: 에이전트의 원래 TUI를 터미널 위젯으로 보이기
 - 에이전트 표정: 동물(고양이, 강아지, 새)이 에이전트 상태를 kitty 그래픽 애니메이션으로 보인다
 - 안정판 플러그인 API, 플러그인 등록, 설치 명령, 마켓플레이스

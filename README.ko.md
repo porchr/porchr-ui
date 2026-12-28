@@ -2,7 +2,7 @@
 
 [English](README.md) · 한국어
 
-porchr-ui는 [porchr](https://github.com/porchr/porchr)의 터미널 UI다. 코딩 에이전트 CLI를 그 CLI의 UI 없이 돌리는 porchr 코어에 붙어서, 모든 에이전트의 대화를 한 모양으로 그린다. 에이전트는 Claude Code, Grok, Antigravity다.
+porchr-ui는 [porchr](https://github.com/porchr/porchr)의 터미널 UI다. 코딩 에이전트 CLI를 그 CLI의 UI 없이 돌리는 porchr 코어에 붙어서, 모든 에이전트의 대화를 한 모양으로 그린다. 에이전트는 Claude Code, Grok, Antigravity, 그리고 시험판 Codex다.
 
 **porchr-ui는 엔진이다:** 대화 글과 입력 글을 그린다. 그 둘레의 화면(배치, 세션 트리, 상태 줄, 답 창, 떠 있는 창, 테마)은 화면 묶음 [porchr-code](https://github.com/porchr/porchr-code)가, 키는 조작 플러그인 하나가 정한다: nvim식 [porchr-nvim](https://github.com/porchr/porchr-nvim)(기본)이나 porchr-code의 normal 조작(Claude Code처럼 모드 없이).
 
