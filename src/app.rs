@@ -515,7 +515,9 @@ impl App {
             crate::agents::Problem::Missing => self.state.warn(t!("app.agent_missing", name = name, command = s.command)),
             crate::agents::Problem::LoggedOut => {
                 let hint = self.state.hint(crate::keymap::Action::AgentLogin, &t!("app.hint_login"));
-                self.state.warn(t!("app.agent_logged_out", name = name, hint = hint));
+                // `porchr login`만 치면 Claude Code의 로그인이다
+                let command = if s.agent == "claude" { "porchr login".to_string() } else { format!("porchr login --agent {}", s.agent) };
+                self.state.warn(t!("app.agent_logged_out", name = name, command = command, hint = hint));
             }
         }
     }

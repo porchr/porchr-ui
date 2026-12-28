@@ -6048,6 +6048,11 @@ wait_for "⏵⏵ on-request/danger-full-access/user" || fail "모드를 고르�
 sgr | grep -qF "$(printf '\033[1m\033[38;5;1m⏵⏵ on-request')" || fail "묻지 않는 설정은 bypass의 색: $(sgr | grep -F "on-request" | cat -v)"
 pass "모드를 고르지 않은 Codex 세션: 그 CLI의 설정 이름, 묻지 않는 것은 위험한 모드의 색"
 keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (Codex 둘째)"
+"$BIN" stop > /dev/null; touch "$FAKE_CODEX_DIR/logged-out"
+ui "$SX2" --plugin "'$NVIM'"
+wait_flat "Codex에 로그인하지 않았다. 셸에서: porchr login --agent codex" || fail "그 에이전트의 로그인 명령"
+pass "로그인하지 않은 Codex: 알림의 명령은 그 에이전트의 것"
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
 "$BIN" stop > /dev/null
 unset CODEX_HOME; export PORCHR_CODEX_BIN=/no-such-dir/codex
 
