@@ -1166,10 +1166,13 @@ text "ㅕ"; wait_for "│ baz " || fail "한글 상태의 ㅕ도 u (실행 취�
 keys C-k; text "dd"; keys C-j; sleep 0.2
 has "│ baz " || fail "대화 창의 dd는 입력창을 건드리지 않는다"
 screen | grep -A1 "^└" | tail -1 | grep -qE -- "$HDR_RE" || fail "머리줄은 입력창 바로 아래"
-text "A"; keys M-Enter; keys M-Enter; text "둘째 문단"; keys Escape
-text "gg}"; text "dd"; wait_for "│ baz *│" || fail "} 다음 빈 줄로 가서 dd"
 # porchr-nvim은 autoindent: " baz" 아래 새 줄도 한 칸 들여 쓴다
-has "│ 둘째 문단" || fail "빈 줄 하나만 지운다"
+below_baz() { screen | grep -A1 "│ baz *│" | tail -1; }
+text "A"; keys M-Enter; keys M-Enter; text "둘째 문단"; wait_for "│ 둘째 문단" || fail "빈 줄을 두고 둘째 문단"
+grep -q "│ *│" <<<"$(below_baz)" || fail "사이에 빈 줄: $(below_baz)"
+keys Escape; text "gg}"; text "dd"
+for _ in $(seq 1 50); do grep -q "│ 둘째 문단" <<<"$(below_baz)" && break; sleep 0.1; done
+grep -q "│ 둘째 문단" <<<"$(below_baz)" || fail "} 다음 빈 줄로 가서 dd: 빈 줄 하나만 지운다: $(below_baz)"
 pass "입력창 vim 편집: 0 w dw u, d·d2 showcmd, Esc 그만두기, ciw, yy p, dd, v e d, \$ p, ㅕ, 대화 창에서는 먹지 않음, 머리줄은 입력창 아래, } dd"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
@@ -6032,7 +6035,7 @@ text "i"; text "in"; keys Enter; wait_for "❯ 1. 허용" || fail "manual로 이
 sleep 0.6; text "1"; wait_for "· idle" || fail "허용"
 text "i"; text "remove"; keys Enter; wait_for "│ 지우는 파일: 있던것.txt" || fail "지우는 파일이 있으면 그것부터"
 has "│ 옮길것.txt → /outside/옮긴것.txt, 새것.txt, 있던것.txt" || fail "제목에 옮길 곳까지"
-has "│ 쓸 내용 (외 1곳): 하나" || fail "쓰는 내용도"
+has "│ 바꿀 것 (외 1곳): 앞⏎옛⏎뒤⏎ → 앞⏎새⏎뒤⏎" || fail "내용은 제목의 첫 파일 것"
 sleep 0.6; text "3"; wait_for "· idle" || fail "거절 (지우기)"
 text "i"; text "/resume"; keys Enter; keys Enter
 wait_for "Codex의 대화는 이어받지 못한다" || fail "이어받기는 못 한다고"
