@@ -6030,6 +6030,9 @@ keys Tab; wait_for "→ ⏵⏵ bypass" || fail "auto 다음은 bypass"; keys Tab
 keys Enter; wait_for "⏸ manual" || fail "manual로"
 text "i"; text "in"; keys Enter; wait_for "❯ 1. 허용" || fail "manual로 이어 띄워 묻는다"
 sleep 0.6; text "1"; wait_for "· idle" || fail "허용"
+text "i"; text "remove"; keys Enter; wait_for "│ 지우는 파일: 있던것.txt" || fail "지우는 파일이 있으면 그것부터"
+has "│ 쓸 내용: 하나" || fail "쓰는 내용도"
+sleep 0.6; text "3"; wait_for "· idle" || fail "거절 (지우기)"
 text "i"; text "/resume"; keys Enter; keys Enter
 wait_for "Codex의 대화는 이어받지 못한다" || fail "이어받기는 못 한다고"
 has "길이 없다" || fail "그 까닭까지 다 보인다"

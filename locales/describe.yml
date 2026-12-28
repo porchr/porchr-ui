@@ -12,6 +12,9 @@ describe.edit_more:
 describe.command:
   en: "Command: %{command}"
   ko: "명령: %{command}"
+describe.deletes:
+  en: "Deletes: %{files}"
+  ko: "지우는 파일: %{files}"
 describe.reason:
   en: "Reason: %{reason}"
   ko: "까닭: %{reason}"

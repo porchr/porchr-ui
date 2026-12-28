@@ -522,7 +522,9 @@ fn adopt_list_keeps_its_place_on_session_updates_and_old_cores_only_explain() {
     // 옛 코어
     let mut t = adopt_t(json!({ "sessions": [], "unsupported": "도는 코어가 에이전트 세션 이어받기를 모른다 (옛 코어)" }));
     assert!(t.frame().contains("옛 코어"), "{}", t.frame());
-    assert!(adopt_effect(&t.press("abcd<CR>")).is_none(), "친 글로도 이어받지 않는다");
+    t.press("abcd");
+    assert!(!t.frame().contains("\"abcd\""), "친 글을 이어받는다고 하지 않는다: {}", t.frame());
+    assert!(adopt_effect(&t.press("<CR>")).is_none(), "친 글로도 이어받지 않는다");
     assert!(t.notices().iter().any(|m| m.contains("옛 코어")), "{:?}", t.notices());
 }
 

@@ -34,25 +34,30 @@ impl ToolView<'_> {
         }
     }
 
+    /// 에이전트가 허락을 청하며 준 까닭
+    pub fn reason(&self) -> Option<String> {
+        self.input("reason").filter(|r| !r.trim().is_empty()).map(|r| t!("describe.reason", reason = r.replace('\n', "⏎")).into())
+    }
+
     /// 허용할지 판단할 수 있게, 무엇을 하려는지 한 줄로. 에이전트가 까닭을 줬으면 다음 줄에
     pub fn detail(&self) -> String {
         let one = |s: &str| s.replace('\n', "⏎");
-        let because = |what: String| match self.input("reason").filter(|r| !r.trim().is_empty()) {
-            Some(r) => format!("{what}\n{}", t!("describe.reason", reason = one(r))),
+        let because = |what: String| match self.reason() {
+            Some(r) => format!("{what}\n{r}"),
             None => what,
         };
+        let more = || if self.diffs.len() > 1 { t!("describe.edit_more", n = self.diffs.len() - 1).into() } else { String::new() };
         let diff = self.diffs.first();
         if self.name == Some("Write") || (self.name.is_none() && diff.is_some_and(|d| d.old_text.is_none())) {
             if let Some(c) = self.input("content").or(diff.map(|d| d.new_text.as_str())) {
-                return because(t!("describe.write_content", content = one(c)).into());
+                return because(format!("{}{}", t!("describe.write_content", content = one(c)), more()));
             }
         }
         if matches!(self.name, Some("Edit" | "MultiEdit")) || (self.name.is_none() && diff.is_some_and(|d| d.old_text.is_some())) {
             let old = self.input("old_string").or(diff.and_then(|d| d.old_text.as_deref()));
             let new = self.input("new_string").or(diff.map(|d| d.new_text.as_str()));
             if let (Some(o), Some(n)) = (old, new) {
-                let more = if self.diffs.len() > 1 { t!("describe.edit_more", n = self.diffs.len() - 1).into() } else { String::new() };
-                return because(t!("describe.edit_change", old = one(o), new = one(n), more = more).into());
+                return because(t!("describe.edit_change", old = one(o), new = one(n), more = more()).into());
             }
         }
         if let Some(c) = self.command() {
@@ -124,6 +129,8 @@ mod tests {
         let d = [Diff { path: "/etc/x".into(), old_text: None, new_text: "a".into() }];
         let edit = json!({"reason": "폴더 밖이다", "grantRoot": null});
         assert_eq!(ToolView { name: None, kind: Some(ToolKind::Edit), raw_input: Some(&edit), diffs: &d }.detail(), "쓸 내용: a\n까닭: 폴더 밖이다");
+        let two = [d[0].clone(), Diff { path: "/etc/y".into(), old_text: Some("b".into()), new_text: "c".into() }];
+        assert_eq!(ToolView { name: None, kind: Some(ToolKind::Edit), raw_input: None, diffs: &two }.detail(), "쓸 내용: a (외 1곳)", "더 있다는 것");
         let none = json!({"command": "ls", "reason": ""});
         assert_eq!(ToolView { name: None, kind: Some(ToolKind::Execute), raw_input: Some(&none), diffs: &[] }.detail(), "명령: ls");
     }
