@@ -169,6 +169,9 @@ view.question:
 view.question_multi:
   en: "You can choose several"
   ko: "여러 개 고를 수 있다"
+view.permission_deletes:
+  en: "Deletes: %{files}"
+  ko: "지우는 파일: %{files}"
 view.question_title:
   en: " %{agent}'s question%{more} "
   ko: " %{agent}의 질문%{more} "

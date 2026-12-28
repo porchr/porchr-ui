@@ -2983,9 +2983,13 @@ pub(crate) fn permission_title(t: &ToolCallUpdate, cwd: &str) -> String {
     shorten(&title, cwd)
 }
 
-/// 권한 요청에서 무엇을 하려는가. diff는 ToolCallUpdate의 content에 있다. 통째로 지우는 파일이 있으면 맨 위에: 내용의 첫 곳만 보이는 줄에서
-/// 빠지지 않게
-pub(crate) fn permission_detail(t: &ToolCallUpdate, cwd: &str) -> String {
+/// 권한 요청이 통째로 지우는 파일들. 창이 제목보다 먼저 보인다: 파일이 많으면 제목만으로 화면이 찬다
+pub(crate) fn permission_deletes(t: &ToolCallUpdate, cwd: &str) -> Vec<String> {
+    porchr_proto::deleted_files(t.meta.as_ref()).into_iter().map(|f| shorten(f, cwd)).collect()
+}
+
+/// 권한 요청에서 무엇을 하려는가 ([`permission_deletes`]는 빼고). diff는 ToolCallUpdate의 content에 있다
+pub(crate) fn permission_detail(t: &ToolCallUpdate) -> String {
     let deletes = porchr_proto::deleted_files(t.meta.as_ref());
     let diffs: Vec<porchr_proto::Diff> = t
         .content
@@ -2997,12 +3001,10 @@ pub(crate) fn permission_detail(t: &ToolCallUpdate, cwd: &str) -> String {
         })
         .collect();
     let view = ToolView { diffs: &diffs, ..tool_view(t) };
-    if deletes.is_empty() {
-        return view.detail();
+    if diffs.is_empty() && !deletes.is_empty() {
+        return view.reason().unwrap_or_default();
     }
-    let gone = shorten(&t!("describe.deletes", files = deletes.join(", ")), cwd);
-    let rest = if diffs.is_empty() { view.reason() } else { Some(view.detail()) };
-    rest.map_or(gone.clone(), |r| format!("{gone}\n{r}"))
+    view.detail()
 }
 
 /// 엔진의 최소판 답 고르기: 화면 플러그인의 답 창(이름이 permission인 Lua 창)이 맨 앞 요청을 맡아
@@ -3109,8 +3111,12 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             t!("view.held_title", more = more).into_owned()
         }
         Ask::Permission(p) => {
+            let deletes = permission_deletes(&p.tool_call, &s.cwd);
+            if !deletes.is_empty() {
+                body.extend(styled_lines(&t!("view.permission_deletes", files = deletes.join(", ")), width, min_bold()));
+            }
             body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
-            let detail = permission_detail(&p.tool_call, &s.cwd);
+            let detail = permission_detail(&p.tool_call);
             let mut d = styled_lines(&detail, width, min_dim());
             if d.len() > 4 {
                 let extra = d.len() - 3;
@@ -5529,12 +5535,13 @@ pub(crate) mod tests {
         let diff = |path: &str, old: Option<&str>, new: &str| porchr_proto::ToolCallContent::Diff(porchr_proto::Diff { path: path.into(), old_text: old.map(Into::into), new_text: new.into() });
         let ask = |content: Vec<porchr_proto::ToolCallContent>, deletes: &[&str], input: serde_json::Value| {
             let t: ToolCallUpdate = serde_json::from_value(serde_json::json!({"toolCallId": "c", "kind": "edit", "rawInput": input, "_meta": {"porchr": {"deletes": deletes}}})).unwrap();
-            permission_detail(&ToolCallUpdate { content: Some(content), ..t }, "/w")
+            let t = ToolCallUpdate { content: Some(content), ..t };
+            (permission_deletes(&t, "/w").join(","), permission_detail(&t))
         };
         let mixed = vec![diff("/w/a", None, "one"), diff("/w/keep", Some("x"), ""), diff("/w/b", Some("1"), "2")];
-        assert_eq!(ask(mixed, &["/w/keep"], serde_json::json!({"reason": "정리"})), "지우는 파일: keep\n쓸 내용: one (외 1곳)\n까닭: 정리");
-        assert_eq!(ask(vec![diff("/w/keep", Some("x"), "")], &["/w/keep"], serde_json::json!({"reason": null, "grantRoot": null})), "지우는 파일: keep");
-        assert_eq!(ask(vec![diff("/w/a", Some("한 줄"), "")], &[], serde_json::json!({})), "바꿀 것: 한 줄 → ", "비우는 고치기는 지우기가 아니다");
+        assert_eq!(ask(mixed, &["/w/keep"], serde_json::json!({"reason": "정리"})), ("keep".into(), "까닭: 정리\n쓸 내용 (외 1곳): one".into()));
+        assert_eq!(ask(vec![diff("/w/keep", Some("x"), "")], &["/w/keep"], serde_json::json!({"reason": null, "grantRoot": null})), ("keep".into(), String::new()));
+        assert_eq!(ask(vec![diff("/w/a", Some("한 줄"), "")], &[], serde_json::json!({})), (String::new(), "바꿀 것: 한 줄 → ".into()), "비우는 고치기는 지우기가 아니다");
     }
 
     #[test]

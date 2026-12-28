@@ -43,14 +43,15 @@ impl ToolView<'_> {
     pub fn detail(&self) -> String {
         let one = |s: &str| s.replace('\n', "⏎");
         let because = |what: String| match self.reason() {
-            Some(r) => format!("{what}\n{r}"),
+            // 까닭을 앞에: 뒤에 붙으면 줄 수 한도에 잘린다 (명령은 제목에도 다 있다)
+            Some(r) => format!("{r}\n{what}"),
             None => what,
         };
         let more = || if self.diffs.len() > 1 { t!("describe.edit_more", n = self.diffs.len() - 1).into() } else { String::new() };
         let diff = self.diffs.first();
         if self.name == Some("Write") || (self.name.is_none() && diff.is_some_and(|d| d.old_text.is_none())) {
             if let Some(c) = self.input("content").or(diff.map(|d| d.new_text.as_str())) {
-                return because(format!("{}{}", t!("describe.write_content", content = one(c)), more()));
+                return because(t!("describe.write_content", more = more(), content = one(c)).into());
             }
         }
         if matches!(self.name, Some("Edit" | "MultiEdit")) || (self.name.is_none() && diff.is_some_and(|d| d.old_text.is_some())) {
@@ -125,12 +126,12 @@ mod tests {
     #[test]
     fn the_reason_for_asking_is_shown() {
         let run = json!({"command": "npm i", "cwd": "/w", "reason": "의존성을\n받아야 한다"});
-        assert_eq!(ToolView { name: None, kind: Some(ToolKind::Execute), raw_input: Some(&run), diffs: &[] }.detail(), "명령: npm i\n까닭: 의존성을⏎받아야 한다");
+        assert_eq!(ToolView { name: None, kind: Some(ToolKind::Execute), raw_input: Some(&run), diffs: &[] }.detail(), "까닭: 의존성을⏎받아야 한다\n명령: npm i");
         let d = [Diff { path: "/etc/x".into(), old_text: None, new_text: "a".into() }];
         let edit = json!({"reason": "폴더 밖이다", "grantRoot": null});
-        assert_eq!(ToolView { name: None, kind: Some(ToolKind::Edit), raw_input: Some(&edit), diffs: &d }.detail(), "쓸 내용: a\n까닭: 폴더 밖이다");
+        assert_eq!(ToolView { name: None, kind: Some(ToolKind::Edit), raw_input: Some(&edit), diffs: &d }.detail(), "까닭: 폴더 밖이다\n쓸 내용: a");
         let two = [d[0].clone(), Diff { path: "/etc/y".into(), old_text: Some("b".into()), new_text: "c".into() }];
-        assert_eq!(ToolView { name: None, kind: Some(ToolKind::Edit), raw_input: None, diffs: &two }.detail(), "쓸 내용: a (외 1곳)", "더 있다는 것");
+        assert_eq!(ToolView { name: None, kind: Some(ToolKind::Edit), raw_input: None, diffs: &two }.detail(), "쓸 내용 (외 1곳): a", "더 있다는 것");
         let none = json!({"command": "ls", "reason": ""});
         assert_eq!(ToolView { name: None, kind: Some(ToolKind::Execute), raw_input: Some(&none), diffs: &[] }.detail(), "명령: ls");
     }

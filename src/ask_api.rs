@@ -153,7 +153,8 @@ fn one(st: &UiState, a: &Ask) -> Value {
     match a {
         Ask::Permission(p) => {
             v["title"] = json!(crate::view::permission_title(&p.tool_call, &st.cwd));
-            v["detail"] = json!(crate::view::permission_detail(&p.tool_call, &st.cwd));
+            v["deletes"] = json!(crate::view::permission_deletes(&p.tool_call, &st.cwd));
+            v["detail"] = json!(crate::view::permission_detail(&p.tool_call));
             v["text"] = json!(permission_text(p));
             v["options"] = p.options.iter().map(|o| json!({ "option_id": o.option_id, "name": o.name, "kind": option_kind(o.kind) })).collect();
             if let Some(g) = flow_gate(p) {
