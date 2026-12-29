@@ -346,8 +346,8 @@ keymap.new_session:
   en: "New session"
   ko: "새 세션"
 keymap.start_new:
-  en: "New session (welcome: type the first message)"
-  ko: "새 세션 (welcome: 첫 글을 쓴다)"
+  en: "New session (in the launch folder)"
+  ko: "새 세션 (띄운 폴더에)"
 keymap.snapshot_restore:
   en: "Restore the screen left at the last close (tabs, windows, buffers)"
   ko: "지난번 닫을 때의 화면 되살리기 (탭·window·buffer)"

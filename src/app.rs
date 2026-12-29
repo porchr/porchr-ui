@@ -1995,7 +1995,11 @@ impl App {
         let id = Self::create_in(&self.client, &agent, &cwd, mode, parent).await?;
         self.attach(&id).await?;
         // 화면이 바뀌니 기록만 (세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
-        self.state.log(t!("app.new_session", id = short_id(&id), old = short_id(&old)));
+        // 시작 화면이나 welcome에서 열었으면 이전 세션이 없다
+        match old.is_empty() {
+            true => self.state.log(t!("app.new_session_first", id = short_id(&id))),
+            false => self.state.log(t!("app.new_session", id = short_id(&id), old = short_id(&old))),
+        }
         Ok(())
     }
 

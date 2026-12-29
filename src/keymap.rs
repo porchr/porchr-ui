@@ -150,7 +150,7 @@ pub enum Action {
     TabOnly,
     Cancel,
     NewSession,
-    /// 시작 화면을 welcome으로 (porchr#79 시작 화면 `n`): 입력창에 첫 글을 쓰면 띄운 폴더에 새 세션. 시작 화면이 아니면 알리기만
+    /// 띄운 폴더에 새 세션을 만들어 시작 화면 자리에 연다 (시작 화면 `n`, porchr#104). 지금 window가 시작 화면이 아니면 알리기만
     StartNew,
     /// 직전 ui-snapshot을 되살린다 (porchr#79 시작 화면 `s`, snapshot.rs): 이 porchr-ui를 켤 때 읽은 것, 묻지 않는다. 없으면 알리기만
     SnapshotRestore,

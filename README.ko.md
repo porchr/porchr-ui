@@ -32,11 +32,11 @@ porchr ui [SESSION] [OPTIONS]
 | 인자 | 하는 일 |
 |---|---|
 | `SESSION` | 붙을 세션 id (겹치지 않으면 앞 4글자 이상) |
-| `--cwd <폴더>` | welcome에서 여는 새 세션의 작업 폴더 (기본 `.`) |
+| `--cwd <폴더>` | 시작 화면이나 welcome에서 여는 새 세션의 작업 폴더 (기본 `.`) |
 | `--plugin <폴더\|파일.lua>` | 이 Lua 플러그인을 읽는다 (여러 번 줄 수 있다) |
 | `--no-keymap` | 조작 플러그인을 읽지 않는다: 내장 키맵 |
 
-세션 없이 켜면 시작 화면이 뜬다: `f` 세션 찾기, `c` 캔버스 찾기, `s` Restore (이 폴더에서 지난번 닫을 때의 탭·window), `r` 최근 세션, `n` 새 세션 (첫 글을 쓴다), `/` 세션 글 찾기, `e` 세션 트리, `q` 나가기.
+세션 없이 켜면 시작 화면이 뜬다: `f` 세션 찾기, `c` 캔버스 찾기, `s` Restore (이 폴더에서 지난번 닫을 때의 탭·window), `r` 최근 세션, `n` 새 세션, `/` 세션 글 찾기, `e` 세션 트리, `q` 나가기.
 
 키는 조작 플러그인이 정한다: [porchr-nvim](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md), [porchr-code](https://github.com/porchr/porchr-code/blob/main/README.ko.md) (normal 조작).
 

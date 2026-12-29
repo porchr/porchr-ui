@@ -123,7 +123,7 @@ use tokio::sync::mpsc;
 #[command(name = "porchr-ui", version, about = t!("main.about").into_owned())]
 struct Args {
     // 도움말 글은 locales/main.yml (`--help`도 설정 `lang`을 따른다: Args::parse 앞에서 언어를 고른다)
-    // 붙을 세션 id (겹치지 않으면 앞 4글자 이상). 없으면 세션 없이 welcome으로 켠다 (첫 글을 보내면 --cwd에 새 세션)
+    // 붙을 세션 id (겹치지 않으면 앞 4글자 이상). 없으면 세션 없이 시작 화면으로 켠다 (n이면 --cwd에 새 세션)
     #[arg(help = t!("main.arg_session").into_owned())]
     session: Option<String>,
     #[arg(long, default_value = ".", help = t!("main.arg_cwd").into_owned())]
@@ -204,9 +204,9 @@ async fn main() -> Result<()> {
     let (client, notes) = connect_noting(&paths).await?;
     // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다
     let compat = App::hello(&client).await;
-    // 세션을 주지 않으면 만들지 않고 welcome (porchr#46). 구독이 줄여 쓴 id를 풀어 준다. 지난 이벤트는 알림 채널에 쌓여 있다가 루프에서 그려진다
+    // 세션을 주지 않으면 만들지 않고 시작 화면 (porchr#79). 구독이 줄여 쓴 id를 풀어 준다. 지난 이벤트는 알림 채널에 쌓여 있다가 루프에서 그려진다
     let target = args.target()?;
-    // 띄운 폴더 (--cwd, 실제 경로): welcome에서 보낸 첫 글의 새 세션 자리, 세션 트리의 처음 보기 범위. 없는 폴더는 세션 없이 켤 때만 오류
+    // 띄운 폴더 (--cwd, 실제 경로): 시작 화면 n과 welcome에서 보낸 첫 글의 새 세션 자리, 세션 트리의 처음 보기 범위. 없는 폴더는 세션 없이 켤 때만 오류
     // (세션을 주면 전처럼 그 세션으로 켠다)
     let launch_cwd = match std::fs::canonicalize(&args.cwd) {
         Ok(p) => Some(p.to_string_lossy().into_owned()),

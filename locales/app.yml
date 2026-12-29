@@ -9,6 +9,9 @@ app.notify_setting_failed:
 app.new_session:
   en: "New session %{id} (the previous session %{old} stays)"
   ko: "새 세션 %{id} (이전 세션 %{old}은 그대로 남는다)"
+app.new_session_first:
+  en: "New session %{id}"
+  ko: "새 세션 %{id}"
 app.switched_session:
   en: "Session %{name} (the previous session %{old} keeps running)"
   ko: "세션 %{name} (이전 세션 %{old}은 그대로 돈다)"

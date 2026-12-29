@@ -277,13 +277,8 @@ fn start_screen_has_the_same_keys_for_both_controls() {
         }
         assert_eq!(t.press("s"), vec![Effect::RestoreSnapshot], "nvim {nvim}");
         assert_eq!(t.press("q"), vec![Effect::Quit], "nvim {nvim}");
-        t.press("n");
-        assert_eq!(t.st.focus, WinName::INPUT, "n: welcome의 입력창 (nvim {nvim})");
-        let scr = t.frame();
-        assert!(scr.contains("┌ 입력") && t.st.tab.welcome_win().is_some(), "{scr}");
-        if !nvim {
-            t.press("q");
-            assert_eq!(t.st.input.text(), "q", "welcome 입력창에서 q는 글자");
-        }
+        // n: 새 세션을 바로 (porchr#104). 화면은 세션이 붙을 때 바뀐다: 만들지 못하면 시작 화면 그대로
+        assert_eq!(t.press("n"), vec![Effect::NewSession(None)], "nvim {nvim}");
+        assert!(t.st.tab.start_cur() && t.st.tab.welcome_win().is_none(), "n은 welcome을 거치지 않는다 (nvim {nvim})");
     }
 }

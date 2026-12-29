@@ -32,11 +32,11 @@ porchr ui [SESSION] [OPTIONS]
 | Argument | What it does |
 |---|---|
 | `SESSION` | Session id to attach to (the first 4+ characters if unique) |
-| `--cwd <folder>` | Working folder of a new session started from the welcome screen (default `.`) |
+| `--cwd <folder>` | Working folder of a new session started from the start screen or the welcome (default `.`) |
 | `--plugin <folder\|file.lua>` | Load this Lua plugin (may be repeated) |
 | `--no-keymap` | Don't load the control plugin: built-in keymap |
 
-Without a session, porchr-ui opens the start screen: `f` find sessions, `c` find canvases, `s` Restore (the tabs and windows left when porchr-ui last closed in this folder), `r` recent sessions, `n` new session (type the first message), `/` search session text, `e` session tree, `q` quit.
+Without a session, porchr-ui opens the start screen: `f` find sessions, `c` find canvases, `s` Restore (the tabs and windows left when porchr-ui last closed in this folder), `r` recent sessions, `n` new session, `/` search session text, `e` session tree, `q` quit.
 
 The keys come from your control plugin: see [porchr-nvim](https://github.com/porchr/porchr-nvim) and [porchr-code](https://github.com/porchr/porchr-code) (normal controls).
 
