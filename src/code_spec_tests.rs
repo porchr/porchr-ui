@@ -54,6 +54,27 @@ fn spec_set(e: &[Effect]) -> Option<(Option<String>, Option<String>, Option<Stri
     })
 }
 
+/// 모드를 고르지 않은 Codex 세션의 설정 이름은 머리줄과 같은 글리프와 색으로
+#[test]
+fn unnamed_codex_settings_keep_the_header_colours() {
+    let mut st = idle(None);
+    st.transcript.status.permission_mode = Some("on-request/danger-full-access/user".into());
+    let mut t = T::new(false, None, st);
+    t.run("session.spec");
+    assert!(t.frame().contains("권한    ⏵⏵ on-request/danger-full-access/user"), "{}", t.frame());
+    let hl = |mode: &str| -> String { t.h.lua.load(format!(r#"return select(2, require("porchr_code.pickers.spec").badge("{mode}"))"#)).eval().unwrap() };
+    for (mode, want) in [
+        ("on-request/danger-full-access/user", "PermissionDanger"),
+        ("on-request/profile:wide/user", "PermissionDanger"),
+        ("on-request/workspace-write/auto_review", "PermissionAuto"),
+        ("untrusted/danger-full-access/user", "PermissionDefault"),
+        ("manual", "PermissionDefault"),
+        ("bypassPermissions", "PermissionDanger"),
+    ] {
+        assert_eq!(hl(mode), want, "{mode}");
+    }
+}
+
 /// 입력창 `/model`로 연다 (조작 플러그인 없음: 치면 거른다): 지금 값·spec 줄은 없다 (머리줄이 보인다). 에이전트 이름 머리 줄 아래 별칭,
 /// 판은 감추고 수만, 처음 커서는 에이전트가 알린 모델, effort 줄은 커서 모델이 받는 것만 (지금 값이 [ ]), 받지 않는 모델은 그렇다고,
 /// 권한 줄은 머리줄과 같은 글리프·이름 (default는 manual). 움직이지 않고 Enter면 보내지 않고 닫는다. ↓ → Tab Enter면 바꾼 칸만 보낸다

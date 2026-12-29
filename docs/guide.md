@@ -4,7 +4,7 @@ English · [한국어](guide.ko.md)
 
 This is the full guide. The short version is the [README](../README.md).
 
-porchr-ui is the terminal UI of [porchr](https://github.com/porchr/porchr). It attaches to the porchr core, which runs coding agent CLIs without their own UI, and draws every agent's conversation in one shape. The agents are Claude Code, Grok and Antigravity.
+porchr-ui is the terminal UI of [porchr](https://github.com/porchr/porchr). It attaches to the porchr core, which runs coding agent CLIs without their own UI, and draws every agent's conversation in one shape. The agents are Claude Code, Grok, Antigravity and, as a trial, Codex.
 
 Start it with `porchr ui`. [Installing porchr](https://github.com/porchr/porchr/blob/main/docs/guide.md#install) installs porchr-ui, its default keymap plugin [porchr-nvim](https://github.com/porchr/porchr-nvim) and the default screen bundle [porchr-code](https://github.com/porchr/porchr-code), turned on, so the default controls are nvim/LazyVim-style; the first-run window also offers porchr-code's normal controls (Claude Code-like, without modes: `porchr-code.keymap`). **porchr-ui is the engine**: it has the features (actions, reading the core, what is guarded before an answer goes to the core) and draws the conversation and input text; the screens around them (layout, session tree, status lines, answer pane, pop-up windows, theme) are porchr-code's plugins, and the keys and modes come from one keymap plugin. Without plugins porchr-ui runs a minimal version without colors.
 
@@ -193,7 +193,7 @@ The answer pane, the first-run window, confirm windows, and the list, session pi
 
 ### First-run window
 
-- On launch, if the core (`setup.get`) has neither an answer nor a config file value, a window opens in the middle: which permission mode new sessions start in, manual → auto → bypass (under bypass, Claude Code's warning text as it is). porchr passes the answer to Claude Code as `--permission-mode` and doesn't change Claude Code's settings files
+- On launch, if the core (`setup.get`) has neither an answer nor a config file value, a window opens in the middle: which permission mode new sessions start in, manual → auto → bypass (under bypass, Claude Code's warning text as it is). porchr passes the answer to Claude Code as `--permission-mode` and doesn't change Claude Code's settings files. For another agent the window shows that agent's own warning, and how porchr sets the mode
 - No row is chosen at first (there is no recommendation): choose with ↑↓·Ctrl+N/P·1–3, then Enter. Esc closes it without remembering anything (with neither an answer nor a config file value it asks again at the next launch, and until then Claude Code uses its own settings; otherwise it stays as it is). The hint line in the window says what Esc does. The window takes all keys first
 - The core keeps the answer in the state folder (`setup.set`). A session created at launch also uses the answer at its first prompt. If you answer somewhere else, the window that opened at launch closes
 - Open it again with `setup.permission` (porchr-nvim `<leader>ap`; no built-in key; in the shell `porchr setup`). The current answer is marked `(current)`; if the config file has a value, the top line says that value wins
@@ -457,7 +457,7 @@ cargo build && cargo test
 
 ## Not yet
 
-- Agents other than Claude Code, Grok and Antigravity (Codex, …)
+- Agents other than Claude Code, Grok, Antigravity and Codex
 - native-mode sessions: an agent's own TUI shown in a terminal widget
 - Agent faces: animals (cat, dog, bird) showing the agent's state with kitty graphics animation
 - A stable plugin API, plugin registration, install commands and a marketplace

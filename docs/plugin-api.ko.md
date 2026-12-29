@@ -762,7 +762,7 @@ UI의 사본:
 
 창 이름 `permission`.
 
-- `porchr.asks()` → 기다리는 요청, 맨 앞이 먼저: `{ request_id, kind = "permission"·"plan"·"flow_gate"·"held"·"question" }`. 권한 요청 계열은 `title`, `detail` (porchr-ui의 글: 대화 창 블록 제목과 같다), `text` (계획·보고·잡아 둔 글), `options = { {option_id, name, kind = "allow_once"·"allow_always"·"reject_once"·"reject_always"·"other"} }`. 흐름 문은 `report`(지금 보고 파일 글), `report_changed`, `report_path`, `report_path_short`, `edit_option_id`도. 질문은 `message`와 `fields = { {key, kind = "choice"·"string"·"number"·"multi"·"unknown", title, description, hint, required, allow_other, options = { {value, title, description} }, minimum, maximum, default} }`.
+- `porchr.asks()` → 기다리는 요청, 맨 앞이 먼저: `{ request_id, kind = "permission"·"plan"·"flow_gate"·"held"·"question" }`. 권한 요청 계열은 `title`, `detail` (porchr-ui의 글: 대화 창 블록 제목과 같다. 에이전트가 준 까닭이 있으면 `detail`의 맨 앞), `deletes` (이 요청이 통째로 지우는 파일들. 없거나 에이전트가 알리지 않으면 빈 목록: 제목보다 먼저 보인다), `text` (계획·보고·잡아 둔 글), `options = { {option_id, name, kind = "allow_once"·"allow_always"·"reject_once"·"reject_always"·"other"} }`. 흐름 문은 `report`(지금 보고 파일 글), `report_changed`, `report_path`, `report_path_short`, `edit_option_id`도. 질문은 `message`와 `fields = { {key, kind = "choice"·"string"·"number"·"multi"·"unknown", title, description, hint, required, allow_other, options = { {value, title, description} }, minimum, maximum, default} }`.
 - `porchr.ask.claim(request_id)`: `permission` 창이 이 요청을 보인다.
 - `porchr.ask.respond(request_id, answer)` → `true` 또는 `false, 까닭`. 권한 요청 `{ option_id, message? }`, 질문 `{ action = "accept"·"decline", content = { 칸 = 글·수·글 목록 } }`.
 - `porchr.ask.edit_report(request_id)` → `true` 또는 `false, 까닭`: 흐름 문에서 보고 파일을 `$EDITOR`로 열고, 0으로 끝나면 "보고를 고쳐서 승인".

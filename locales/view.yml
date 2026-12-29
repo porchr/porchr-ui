@@ -7,6 +7,9 @@ view.setup_question:
 view.setup_intro:
   en: "porchr passes it to %{agent} as --permission-mode. %{agent}'s settings files are not changed"
   ko: "porchr가 띄우는 %{agent}에 --permission-mode로 넘긴다. %{agent} 설정 파일은 고치지 않는다"
+view.setup_intro_other:
+  en: "porchr sets it on each %{agent} session it opens. %{agent}'s settings files are not changed"
+  ko: "porchr가 %{agent}의 세션을 열 때마다 이 모드로 건다. %{agent} 설정 파일은 고치지 않는다"
 view.setup_config_wins:
   en: "The config file value (%{value}) wins: [%{agent}] default_permission_mode. The answer chosen here is used once that value is removed"
   ko: "설정 파일 값(%{value})이 이긴다: [%{agent}] default_permission_mode. 여기서 고른 답은 그 값을 지운 뒤에 쓰인다"
@@ -166,9 +169,12 @@ view.question:
 view.question_multi:
   en: "You can choose several"
   ko: "여러 개 고를 수 있다"
+view.permission_deletes:
+  en: "Deletes: %{files}"
+  ko: "지우는 파일: %{files}"
 view.question_title:
-  en: " Claude's question%{more} "
-  ko: " Claude의 질문%{more} "
+  en: " %{agent}'s question%{more} "
+  ko: " %{agent}의 질문%{more} "
 view.text_reject_reason:
   en: "Reason for rejecting (shown to the agent)"
   ko: "거절 이유 (에이전트에게 보여 준다)"

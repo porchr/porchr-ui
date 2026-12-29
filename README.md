@@ -2,7 +2,7 @@
 
 English · [한국어](README.ko.md)
 
-porchr-ui is the terminal UI of [porchr](https://github.com/porchr/porchr). It attaches to the porchr core, which runs coding agent CLIs without their own UI, and draws every agent's conversation in one shape. The agents are Claude Code, Grok and Antigravity.
+porchr-ui is the terminal UI of [porchr](https://github.com/porchr/porchr). It attaches to the porchr core, which runs coding agent CLIs without their own UI, and draws every agent's conversation in one shape. The agents are Claude Code, Grok, Antigravity and, as a trial, Codex.
 
 **porchr-ui is the engine:** it draws the conversation and the input text. The screen around them (layout, session tree, status lines, answer pane, pop-up windows, theme) comes from the screen bundle [porchr-code](https://github.com/porchr/porchr-code), and the keys from one control plugin: nvim-style [porchr-nvim](https://github.com/porchr/porchr-nvim) (the default) or porchr-code's normal controls (Claude Code-like, without modes).
 

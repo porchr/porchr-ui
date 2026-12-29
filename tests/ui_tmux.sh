@@ -93,8 +93,8 @@ CORE_KEEP='[core]\non_ui_quit = "keep"\n'
 KO='lang = "ko"\n'"$CORE_KEEP"
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
-# 코어가 뜰 때의 확인이 사용자의 grok·agy를 띄우지 않게 (코어의 e2e_grok.sh·e2e_antigravity.sh가 본다)
-export PORCHR_GROK_BIN=/no-such-dir/grok PORCHR_ANTIGRAVITY_BIN=/no-such-dir/agy
+# 코어가 뜰 때의 확인이 사용자의 grok·agy·codex를 띄우지 않게 (코어의 e2e_grok.sh·e2e_antigravity.sh·e2e_codex.sh가 본다)
+export PORCHR_GROK_BIN=/no-such-dir/grok PORCHR_ANTIGRAVITY_BIN=/no-such-dir/agy PORCHR_CODEX_BIN=/no-such-dir/codex
 # HOME은 빈 시험 폴더로: 코어는 claude를 이어 가기 전에 Claude Code 기록(claude가 보는 HOME/.claude)에 그 대화가 있는지, 다른 곳에서
 # 열려 있는지 본다 (이어받기·fork). 진짜 ~/.claude를 읽으면 가짜 세션은 기록이 없어 이어 가지 못한다 (기록 폴더가 없으면 "모름"으로 띄운다)
 export HOME="$TMP/home"; mkdir -p "$HOME"
@@ -1168,10 +1168,13 @@ text "ㅕ"; wait_for "│ baz " || fail "한글 상태의 ㅕ도 u (실행 취�
 keys C-k; text "dd"; keys C-j; sleep 0.2
 has "│ baz " || fail "대화 창의 dd는 입력창을 건드리지 않는다"
 screen | grep -A1 "^└" | tail -1 | grep -qE -- "$HDR_RE" || fail "머리줄은 입력창 바로 아래"
-text "A"; keys M-Enter; keys M-Enter; text "둘째 문단"; keys Escape
-text "gg}"; text "dd"; wait_for "│ baz *│" || fail "} 다음 빈 줄로 가서 dd"
 # porchr-nvim은 autoindent: " baz" 아래 새 줄도 한 칸 들여 쓴다
-has "│ 둘째 문단" || fail "빈 줄 하나만 지운다"
+below_baz() { screen | grep -A1 "│ baz *│" | tail -1; }
+text "A"; keys M-Enter; keys M-Enter; text "둘째 문단"; wait_for "│ 둘째 문단" || fail "빈 줄을 두고 둘째 문단"
+grep -q "│ *│" <<<"$(below_baz)" || fail "사이에 빈 줄: $(below_baz)"
+keys Escape; text "gg}"; text "dd"
+for _ in $(seq 1 50); do grep -q "│ 둘째 문단" <<<"$(below_baz)" && break; sleep 0.1; done
+grep -q "│ 둘째 문단" <<<"$(below_baz)" || fail "} 다음 빈 줄로 가서 dd: 빈 줄 하나만 지운다: $(below_baz)"
 pass "입력창 vim 편집: 0 w dw u, d·d2 showcmd, Esc 그만두기, ciw, yy p, dd, v e d, \$ p, ㅕ, 대화 창에서는 먹지 않음, 머리줄은 입력창 아래, } dd"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
@@ -5918,8 +5921,8 @@ text "i"; text "tool"; keys Enter; wait_for "했다" || fail "auto로 이어 띄
 keys Escape; wait_for "· idle" || fail "auto 턴이 끝났다"
 keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "모델 창"
 has "│ Grok " && has "Grok 4.6" || fail "그 에이전트의 이름과 모델"
-keys Tab; has "→ ⏵⏵ bypass" || fail "그 에이전트의 권한 모드 (auto 다음은 bypass)"
-keys Tab; has "→ ⏸ manual" || fail "한 바퀴"
+keys Tab; wait_for "→ ⏵⏵ bypass" || fail "그 에이전트의 권한 모드 (auto 다음은 bypass)"
+keys Tab; wait_for "→ ⏸ manual" || fail "한 바퀴"
 keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "┌ 모델·effort" || fail "모델 창 닫기"; }
 pass "Shift+Tab으로 바꾼 모드로 이어 띄우기, 모델 창의 이름·모델·권한 모드"
 N_GROK="$("$BIN" ls | grep -c grok)"
@@ -5998,6 +6001,74 @@ keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "�
 pass "Antigravity: 처음 실행 창, 자기 이름의 모드, 턴 중의 모드 바꾸기는 거절"
 "$BIN" stop > /dev/null
 export PORCHR_ANTIGRAVITY_BIN=/no-such-dir/agy
+
+# --- Codex (porchr#89): 처음 실행 창, 질문 창의 이름, 턴이 끝난 뒤 묻는 하위 에이전트, 모드를 바꾸면 이어 띄우기 (뒤에서 도는 일이 있으면 거절),
+#     모드를 고르지 않은 세션은 Codex의 설정 그대로, 이어받기는 못 한다고 ---
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
+export PORCHR_SOCKET="$TMP/core-codex.sock" PORCHR_STATE_DIR="$TMP/state-codex" PORCHR_CODEX_BIN="$CORE/tests/fake_codex.py" FAKE_CODEX_DIR="$TMP/fake-codex" CODEX_HOME="$TMP/codex-home"
+printf "$KO" > "$PORCHR_CONFIG"
+CXD="$TMP/codex-work"; mkdir -p "$CXD" "$FAKE_CODEX_DIR" "$CODEX_HOME"; answered
+SX="$("$BIN" new --cwd "$CXD")"
+"${TM[@]}" new-session -d -s ui -x 120 -y 36 "exec bash --noprofile --norc"
+ui "$SX" --plugin "'$NVIM'"
+wait_for "┌ 입력" || fail "켜기 (Codex)"
+for _ in $(seq 1 100); do grep -q "codex 확인: 판" "$PORCHR_STATE_DIR/logs/core.log" && break; sleep 0.1; done; sleep 0.2
+keys Escape; keys Space; text "fA"
+wait_for "❯ Codex .*0.180.0" || fail "에이전트 고르기 창: 이름과 판"
+keys Enter
+wait_for "codex를 어떤 권한 모드로 띄울까" || fail "그 에이전트의 처음 실행 창"
+has "Codex can edit files outside this workspace" || fail "그 에이전트의 경고"
+has "--permission-mode" && fail "codex에는 없는 인자다"
+sleep 0.4; text "2"; keys Enter; wait_for_gone "처음 실행" || fail "답하면 닫힌다"
+text "i"; text "ask"; keys Enter
+wait_for "┌ Codex의 질문 " || fail "질문 창은 묻는 에이전트의 이름"
+sleep 0.6; text "1"; wait_for "· idle" || fail "질문에 답했다"
+text "i"; text "agent"; keys Enter
+wait_for "⚑ 권한 요청 · touch /outside/kid" || fail "턴이 끝난 뒤 하위 에이전트가 묻는다"
+has "↻ 백그라운드 1 · subagent" || fail "도는 하위 에이전트는 백그라운드 작업"
+sleep 0.6; text "3"; wait_for "→ 거절 (porchr-ui)" || fail "거절"
+wait_for "· idle" || fail "턴이 끝났다"
+text "i"; text "bg 30"; keys Enter; wait_for "↻ 백그라운드 1 · command" || fail "턴이 끝나도 도는 명령"
+wait_for "· idle" || fail "턴이 끝났다 (도는 명령)"
+keys Escape; keys BTab; wait_for "뒤에서 도는 일 1개가 끊긴다" || fail "뒤에서 도는 일이 있으면 모드를 바꾸지 않는다"
+has "⏵⏵ auto" || fail "머리줄은 그대로다"
+"$BIN" close "$("$BIN" ls | grep "  codex  " | cut -d' ' -f1)" > /dev/null || fail "프로세스 닫기"
+wait_for "· exited" || fail "닫혔다"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "모델 창"
+has "│ Codex " && has "GPT-Big" && has "effort .*xhigh" || fail "그 에이전트의 이름과 모델, effort"
+keys Tab; wait_for "→ ⏵⏵ bypass" || fail "auto 다음은 bypass"; keys Tab; wait_for "→ ⏸ manual" || fail "한 바퀴"
+keys Enter; wait_for "⏸ manual" || fail "manual로"
+text "i"; text "in"; keys Enter; wait_for "❯ 1. 허용" || fail "manual로 이어 띄워 묻는다"
+sleep 0.6; text "1"; wait_for "· idle" || fail "허용"
+text "i"; text "remove"; keys Enter; wait_for "│ 지우는 파일: 있던것.txt" || fail "지우는 파일이 있으면 그것부터"
+has "│ 옮길것.txt → /outside/옮긴것.txt, 새것.txt, 있던것.txt" || fail "제목에 옮길 곳까지"
+has "│ 바꿀 것 (외 1곳): 앞⏎옛⏎뒤⏎ → 앞⏎새⏎뒤⏎" || fail "내용은 제목의 첫 파일 것"
+sleep 0.6; text "3"; wait_for "· idle" || fail "거절 (지우기)"
+text "i"; text "/resume"; keys Enter; keys Enter
+wait_for "Codex의 대화는 이어받지 못한다" || fail "이어받기는 못 한다고"
+has "길이 없다" || fail "그 까닭까지 다 보인다"
+has "치고 Enter" && fail "되지 않는 것을 권한다"
+keys Escape; wait_for_gone "이어받기 · Codex" || fail "이어받기 창 닫기"
+pass "Codex: 처음 실행 창, 질문 창의 이름, 뒤에 남은 일과 모드 바꾸기, 이어받기는 못 한다고"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (Codex)"
+"$BIN" stop > /dev/null; python3 -I - "$PORCHR_STATE_DIR/setup.json" <<'PY'
+import json, sys
+p = sys.argv[1]; v = json.load(open(p)); del v["agents"]["codex"]; json.dump(v, open(p, "w"))
+PY
+printf 'approval_policy = "on-request"\nsandbox_mode = "danger-full-access"\n' > "$CODEX_HOME/config.toml"
+SX2="$("$BIN" new --cwd "$CXD" --agent codex)"; "$BIN" prompt "$SX2" "say 하나" --wait > /dev/null
+ui "$SX2" --plugin "'$NVIM'"
+wait_for "⏵⏵ on-request/danger-full-access/user" || fail "모드를 고르지 않은 세션은 Codex의 설정 그대로"
+sgr | grep -qF "$(printf '\033[1m\033[38;5;1m⏵⏵ on-request')" || fail "묻지 않는 설정은 bypass의 색: $(sgr | grep -F "on-request" | cat -v)"
+pass "모드를 고르지 않은 Codex 세션: 그 CLI의 설정 이름, 묻지 않는 것은 위험한 모드의 색"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (Codex 둘째)"
+"$BIN" stop > /dev/null; touch "$FAKE_CODEX_DIR/logged-out"
+ui "$SX2" --plugin "'$NVIM'"
+wait_flat "Codex에 로그인하지 않았다. 셸에서: porchr login --agent codex" || fail "그 에이전트의 로그인 명령"
+pass "로그인하지 않은 Codex: 알림의 명령은 그 에이전트의 것"
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
+"$BIN" stop > /dev/null
+unset CODEX_HOME; export PORCHR_CODEX_BIN=/no-such-dir/codex
 
 # --- 휴지통 창 (porchr#66): porchr-nvim Space ft·normal 조작 Ctrl+X z. 지운 세션 줄(지운 때·크기·폴더·이름)과 전체 크기, Ctrl+E는 확인 창을
 #     거쳐 하나를 영구히 지운다(n이면 그대로), Ctrl+R 되살리기만, Enter 되살려 그 세션으로, 맨 아래 줄은 모두 비우기 ---

@@ -431,6 +431,8 @@ fn window_keys_effects_and_drawing() {
     let id = e.iter().find_map(|e| match e { Effect::Fetch { id, .. } => Some(*id), _ => None }).unwrap();
     t.h.callback(id, true, Some(json!({ "sessions": [], "unreadable": "폴더 없음" })), &mut t.st);
     assert!(t.frame().contains("기록을 읽지 못했다 (폴더 없음)"), "{}", t.frame());
+    t.w = 60;
+    assert!(t.frame().contains("이어받는다"), "좁아서 접힌 글도 끝까지 보인다: {}", t.frame());
     let (key, _, cwd, ..) = adopt_effect(&t.press("abcd-1<CR>")).expect("친 id");
     assert_eq!((key.as_str(), cwd.as_deref()), ("abcd-1", Some("/w/here")), "기록을 못 읽었으면 지금 폴더");
     // 목록을 받지 못했다 (엔진 글 그대로): 친 글로는 이어받는다
@@ -520,7 +522,9 @@ fn adopt_list_keeps_its_place_on_session_updates_and_old_cores_only_explain() {
     // 옛 코어
     let mut t = adopt_t(json!({ "sessions": [], "unsupported": "도는 코어가 에이전트 세션 이어받기를 모른다 (옛 코어)" }));
     assert!(t.frame().contains("옛 코어"), "{}", t.frame());
-    assert!(adopt_effect(&t.press("abcd<CR>")).is_none(), "친 글로도 이어받지 않는다");
+    t.press("abcd");
+    assert!(!t.frame().contains("\"abcd\""), "친 글을 이어받는다고 하지 않는다: {}", t.frame());
+    assert!(adopt_effect(&t.press("<CR>")).is_none(), "친 글로도 이어받지 않는다");
     assert!(t.notices().iter().any(|m| m.contains("옛 코어")), "{:?}", t.notices());
 }
 
@@ -585,6 +589,13 @@ fn setup_window_lists_three_without_a_choice_and_shows_the_agent_warning() {
     assert_eq!(crate::setup_api::get(&t.st.setup)["esc"], "later");
     t.press("2");
     assert!(t.frame().contains("❯ 2. auto"));
+    assert!(scr.contains("--permission-mode로 넘긴다"), "{scr}");
+    // 그 인자가 없는 CLI. 이름 뒤의 를·을: codex는 코덱스
+    let mut codex = setup_info();
+    codex.agent = "codex".into();
+    t.st.setup_show(codex, true, false);
+    let scr = t.frame();
+    assert!(scr.contains("codex를 어떤 권한 모드로 띄울까") && scr.contains("porchr가 codex의 세션을 열 때마다 이 모드로 건다") && !scr.contains("--permission-mode"), "{scr}");
     let mut info = setup_info();
     info.answer = Some("auto".into());
     info.config_value = Some("plan".into());
