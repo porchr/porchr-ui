@@ -1507,6 +1507,8 @@ impl App {
                                 Ok(r) => Ok(crate::adopt_api::list_json(&r)),
                                 // 옛 코어: 목록 없이 그 까닭만 (친 id로도 이어받을 수 없다: 창이 Enter에 그 글만 알린다)
                                 Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => Ok(json!({ "sessions": [], "unsupported": t!("app.adopt_unsupported") })),
+                                // 그 에이전트의 대화는 이어받지 못한다: 코어의 글 그대로
+                                Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::AGENT_UNSUPPORTED) => Ok(json!({ "sessions": [], "unsupported": rpc_message(&e) })),
                                 Err(e) => Err(t!("app.agent_sessions_failed", error = rpc_message(&e)).into_owned()),
                             };
                             Background::Fetched { id, result }

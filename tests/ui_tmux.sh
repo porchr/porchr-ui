@@ -5922,6 +5922,15 @@ keys Tab; has "→ ⏵⏵ bypass" || fail "그 에이전트의 권한 모드 (au
 keys Tab; has "→ ⏸ manual" || fail "한 바퀴"
 keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "┌ 모델·effort" || fail "모델 창 닫기"; }
 pass "Shift+Tab으로 바꾼 모드로 이어 띄우기, 모델 창의 이름·모델·권한 모드"
+text "i"; text "/resume"; wait_for "에이전트 CLI의 대화 이어받기 (porchr)" || fail "슬래시 메뉴는 Claude라고 하지 않는다"
+keys Enter; keys Enter
+wait_for "Grok의 대화는 이어받지 못한다" || fail "이어받기는 못 한다고"
+has "길이 없다" || fail "그 까닭까지 다 보인다"
+has "치고 Enter" && fail "되지 않는 것을 권한다"
+text "abcd"; wait_for "› abcd" || fail "이어받기 창에 친 글"
+has "이어받는다" && fail "친 글로도 이어받는다고 하지 않는다"
+keys Escape; wait_for_gone "이어받기 · Grok" || fail "이어받기 창 닫기"
+keys Escape; pass "다른 에이전트의 대화: 이어받지 못한다는 까닭만 보이고 id를 치라고 하지 않는다"
 N_GROK="$("$BIN" ls | grep -c grok)"
 keys Space; text "fs"; sleep 0.8
 [ "$("$BIN" ls | grep -c grok)" = "$((N_GROK + 1))" ] || fail "sub는 그 main과 같은 에이전트: $("$BIN" ls)"
