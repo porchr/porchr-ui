@@ -287,8 +287,8 @@ app.agent_missing:
   en: "Couldn't find %{name} (%{command}). Check that it is installed and on the core's PATH"
   ko: "%{name}(%{command})를 찾지 못했다. 설치했는지, 코어의 PATH에 있는지 확인"
 app.agent_logged_out:
-  en: "%{name} is not logged in. Log in with porchr login in a shell%{hint}"
-  ko: "%{name}에 로그인하지 않았다. 셸에서 porchr login으로 로그인한다%{hint}"
+  en: "%{name} is not logged in. In a shell: %{command}%{hint}"
+  ko: "%{name}에 로그인하지 않았다. 셸에서: %{command}%{hint}"
 app.hint_login:
   en: "log in"
   ko: "로그인"

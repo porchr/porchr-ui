@@ -5996,6 +5996,13 @@ has "│ Antigravity " && has "Gemini Hydrogen" || fail "그 에이전트의 이
 has "⏵⏵ accept-edits" || fail "모델 창의 지금 모드"
 keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "┌ 모델·effort" || fail "모델 창 닫기"; }
 pass "Antigravity: 처음 실행 창, 자기 이름의 모드, 턴 중의 모드 바꾸기는 거절"
+SA2="$("$BIN" new --cwd "$AYD" --agent antigravity)"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (Antigravity)"
+"$BIN" stop > /dev/null; touch "$FAKE_AGY_DIR/logged-out"
+ui "$SA2" --plugin "'$NVIM'"
+wait_flat "Antigravity에 로그인하지 않았다. 셸에서: porchr login --agent antigravity" || fail "그 에이전트의 로그인 명령"
+pass "로그인하지 않은 에이전트: 알림의 명령은 그 에이전트의 것 (porchr login만 치면 Claude Code의 로그인이다)"
+"${TM[@]}" kill-server > /dev/null 2>&1 || true
 "$BIN" stop > /dev/null
 export PORCHR_ANTIGRAVITY_BIN=/no-such-dir/agy
 
