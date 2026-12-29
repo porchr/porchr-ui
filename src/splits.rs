@@ -567,9 +567,10 @@ impl Tab {
     }
 
     /// 다른 곳에서 세션을 바꿨다 (세션 고르기 창·트리·답 대기 세션으로 가기 …): lead(마지막으로 포커스가 있던 session window·welcome
-    /// window)가 그 세션으로, 없으면 지금 window가 (porchr#52: 다른 window는 그대로)
+    /// window)가 그 세션으로, 없으면 지금 window가 (porchr#52: 다른 window는 그대로). 지금 window가 시작 화면이면 거기에: 시작 화면은 lead가
+    /// 아니라서, 나눈 뒤 돌아와 열면 지금 window와 입력창의 세션이 어긋난다
     pub fn show_session(&mut self, s: &str) -> Outcome {
-        let at = self.lead().unwrap_or(self.cur);
+        let at = if self.start_cur() { self.cur } else { self.lead().unwrap_or(self.cur) };
         self.show(at, Buf::Session(s.to_string()))
     }
 
@@ -1532,6 +1533,16 @@ mod tests {
         let mut u = Tab::start();
         u.show_session("b");
         assert_eq!((u.wins[0].buf.clone(), u.session.as_str(), u.start_cur()), (s("b"), "b", false));
+        // 나눈 시작 화면(새 window는 welcome)으로 돌아와 세션을 열면 그 window가 지금 window이자 lead: 다음에 여는 세션도 거기에
+        let mut y = Tab::start();
+        let w2 = y.split(1, Dir::Row, Buf::Welcome).unwrap();
+        y.note_cur(w2);
+        y.note_cur(1);
+        assert_eq!((y.start_cur(), y.lead()), (true, Some(w2)));
+        y.show_session("a");
+        assert_eq!((y.cur, y.lead(), y.session.as_str()), (1, Some(1), "a"));
+        y.show_session("b");
+        assert_eq!((y.win(1).unwrap().buf.clone(), y.session.as_str()), (s("b"), "b"));
         // 시작 화면을 welcome으로 ($EDITOR에서 글을 쓰고 닫았을 때)
         let mut v = Tab::start();
         assert!(v.start_to_welcome());

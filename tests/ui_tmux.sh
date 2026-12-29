@@ -330,12 +330,12 @@ grep -q '"auto"' "$TMP/state/setup.json" || fail "답은 state 폴더에"
 text "n"; wait_for "┌ 입력" || fail "시작 화면 n: 새 세션"
 text "hi"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
-tail -1 "$TMP/argv-setup.log" | grep -q -- '"--permission-mode", "auto"' || fail "켤 때 만든 세션(창에 답하기 전)도 첫 질문 때 답을 쓴다: $(tail -1 "$TMP/argv-setup.log")"
+tail -1 "$TMP/argv-setup.log" | grep -q -- '"--permission-mode", "auto"' || fail "답한 뒤 시작 화면 n으로 연 세션은 첫 질문 때 답을 쓴다: $(tail -1 "$TMP/argv-setup.log")"
 keys C-q; wait_for "\[ui 끝남\]"
 ui --no-keymap --cwd "'$SANDBOX'"
 sleep 0.5; has "$FIRST" && fail "답했으면 다시 띄우지 않는다"
 keys C-q; wait_for "\[ui 끝남\]"
-pass "처음 실행 창: Esc 뒤엔 다시 묻고, 숫자·↑↓·Enter로 정하면 켤 때 만든 세션도 첫 질문에 --permission-mode auto, 다음엔 안 뜬다"
+pass "처음 실행 창: Esc 뒤엔 다시 묻고, 숫자·↑↓·Enter로 정하면 그 뒤 n으로 연 세션은 첫 질문에 --permission-mode auto, 다음엔 안 뜬다"
 ui --cwd "'$SANDBOX'"
 wait_for "Restore" || fail "시작 화면"
 text "n"; wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
@@ -5676,6 +5676,8 @@ ui --no-keymap --cwd "'$SANDBOX/corestart'"
 [ -S "$PORCHR_SOCKET" ] || fail "늦게 뜨는 코어"
 "$BIN" stop > /dev/null
 wait_for "코어와 연결이 끊겼다" || fail "코어를 끄면 끊겼다고"
+text "n"; wait_for "연결이 끊겨 하지 못했다" || fail "끊겨 있을 때 시작 화면 n은 알리기만"
+has "┌ 입력" && fail "끊겨 있을 때 n: 시작 화면에 남는다 (입력창이 없다)"
 keys C-r
 wait_for "코어에 다시 붙는 중" || fail "다시 붙기(코어를 띄운다)는 기다리기 전에 알림"
 wait_for "코어에 다시 붙었다" || fail "늦게 뜬 코어에 다시 붙는다"
@@ -5684,7 +5686,7 @@ has "porchr-ui: 코어를 띄우는 중" || fail "코어를 띄우는 데 1초 �
 UI_ENV=""
 for _ in $(seq 1 50); do [ -S "$PORCHR_SOCKET" ] || break; sleep 0.1; done
 "$BIN" stop > /dev/null 2>&1 || true
-pass "코어를 띄우는 데 오래 걸리면: 켤 때 터미널에 한 줄, 다시 붙기(Ctrl+R)는 기다리기 전에 알림"
+pass "코어를 띄우는 데 오래 걸리면: 켤 때 터미널에 한 줄, 다시 붙기(Ctrl+R)는 기다리기 전에 알림. 끊겨 있을 때 시작 화면 n은 알리기만"
 
 # --- flash식 찾기 (porchr-ui#33): porchr-nvim의 s는 친 글이 맞는 보이는 곳마다 그 뒤 글자 칸에 이름표를 덮어 그리고, 이름표 키로 그리로 간다
 #     (터미널 키가 그 길을 지난다). f는 찾는 글자를 이름표 색(terminal 테마: 분홍 바탕)으로 칠했다가 다른 키로 커서가 움직이면 끈다 ---
