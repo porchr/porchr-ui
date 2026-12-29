@@ -372,7 +372,7 @@ impl Tab {
         self.win(self.cur).is_some_and(|w| w.buf == Buf::Start)
     }
 
-    /// 시작 화면을 welcome으로 (시작 화면 `n`: 입력창에 첫 글을 쓴다). 시작 화면이 없으면 false
+    /// 시작 화면을 welcome으로 (시작 화면에서 연 `$EDITOR`에 쓴 글을 입력창에 보일 때). 시작 화면이 없으면 false
     pub fn start_to_welcome(&mut self) -> bool {
         let Some(id) = self.start_win() else { return false };
         if let Some(w) = self.win_mut(id) {
@@ -1532,7 +1532,7 @@ mod tests {
         let mut u = Tab::start();
         u.show_session("b");
         assert_eq!((u.wins[0].buf.clone(), u.session.as_str(), u.start_cur()), (s("b"), "b", false));
-        // n: 시작 화면을 welcome으로
+        // 시작 화면을 welcome으로 ($EDITOR에서 글을 쓰고 닫았을 때)
         let mut v = Tab::start();
         assert!(v.start_to_welcome());
         assert_eq!((v.wins[0].buf.clone(), v.welcome_win()), (Buf::Welcome, Some(1)));

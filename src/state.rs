@@ -1289,14 +1289,14 @@ impl UiState {
         }
     }
 
-    /// 시작 화면 `n` (porchr#79): 시작 화면 window를 welcome으로 하고 입력창으로 (첫 글을 보내면 띄운 폴더에 새 세션). 시작 화면이 없으면 알리기만
-    fn start_new(&mut self) {
-        if !self.tab.start_to_welcome() {
+    /// 시작 화면 `n` (porchr#104): 띄운 폴더에 새 세션을 바로 만들어 시작 화면 자리에 연다 (`session.new`와 같다. 만들지 못하면 시작 화면
+    /// 그대로). 지금 window가 시작 화면이 아니면 알리기만
+    fn start_new(&mut self) -> Option<Effect> {
+        if !self.tab.start_cur() {
             self.notify(t!("start.not_start"));
-            return;
+            return None;
         }
-        let f = self.usable(WinName::INPUT);
-        self.set_focus(f);
+        Some(Effect::NewSession(None))
     }
 
     fn switch_state(&mut self, id: &str, cwd: &str, mode: Option<String>, state: Option<porchr_proto::SessionState>) -> UiState {
@@ -2914,7 +2914,7 @@ impl UiState {
             }
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession(None)),
-            Action::StartNew => self.start_new(),
+            Action::StartNew => return self.start_new(),
             Action::SnapshotRestore => return Some(Effect::RestoreSnapshot),
             Action::NewSubSession => return self.new_sub_session(),
             Action::SessionFork => return Some(Effect::ForkSession { session_id: self.session_id.clone(), then_prompt: None }),
@@ -3266,14 +3266,18 @@ mod tests {
         assert_eq!(s.handle_key(&key(KeyCode::Char('q'))), Some(Effect::Quit));
         assert_eq!(s.handle_key(&key(KeyCode::Char('x'))), None);
         assert_eq!(s.focus, WinName::START);
-        // n: welcome으로, 입력창에 쓴다
-        assert_eq!(s.handle_key(&key(KeyCode::Char('n'))), None);
+        // n: 새 세션을 바로 (porchr#104). 만들지 못하면 그대로 남게 화면은 세션이 붙을 때 바뀐다
+        assert_eq!(s.handle_key(&key(KeyCode::Char('n'))), Some(Effect::NewSession(None)));
+        assert_eq!(s.focus, WinName::START);
+        assert!(s.tab.start_cur() && s.tab.welcome_win().is_none());
+        // $EDITOR에서 글을 쓰고 닫으면 welcome으로: 입력창에 그 글이 보인다
+        s.set_input_from_editor("쓴 글".into());
         assert_eq!(s.focus, WinName::INPUT);
         assert!(s.input_visible());
         assert_eq!(s.tab.welcome_win(), Some(1));
         assert_eq!(s.usable(WinName::START), WinName::TRANSCRIPT, "시작 화면이 없으면 지금 window");
         s.focus = WinName::TRANSCRIPT;
-        s.handle(Action::StartNew);
+        assert_eq!(s.handle(Action::StartNew), None);
         assert!(s.live_notices(1)[0].contains("시작 화면이 아니다"), "{:?}", s.live_notices(1));
         // 시작 화면 자리에 캔버스를 열면(세션은 그대로 없다) 포커스는 그 window로: 없어진 시작 화면 창에 남지 않는다
         let mut c = UiState::new(String::new(), "/w".into(), None);
