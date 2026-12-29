@@ -3130,7 +3130,9 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
                     body.push(Line::styled(t!("view.question_multi").into_owned(), min_dim()));
                 }
             }
-            t!("view.question_title", more = more).into_owned()
+            let agent = s.sessions.get(&s.session_id).map_or("claude", |i| i.agent.as_str());
+            let agent = if agent == "claude" { "Claude".into() } else { crate::usage::agent_label(agent) };
+            t!("view.question_title", agent = agent, more = more).into_owned()
         }
     };
     let mut rest = vec![Line::raw("")];
@@ -5524,6 +5526,12 @@ pub(crate) mod tests {
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("색상: 빨강") && scr.contains("→ 답함 (porchr-cli)"), "{scr}");
         assert!(!scr.contains("┌ Claude의 질문"), "답하면 답 창이 닫힌다\n{scr}");
+        let mut s = state_with("question", true);
+        let mut me = crate::sessions::tests::info(&s.session_id, SessionState::Running, 1, 1);
+        me.agent = "grok".into();
+        s.sessions.set_all(vec![me]);
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("┌ Grok의 질문 "), "{scr}");
     }
 
     #[test]
