@@ -167,8 +167,8 @@ view.question_multi:
   en: "You can choose several"
   ko: "여러 개 고를 수 있다"
 view.question_title:
-  en: " Claude's question%{more} "
-  ko: " Claude의 질문%{more} "
+  en: " %{agent}'s question%{more} "
+  ko: " %{agent}의 질문%{more} "
 view.text_reject_reason:
   en: "Reason for rejecting (shown to the agent)"
   ko: "거절 이유 (에이전트에게 보여 준다)"
