@@ -5922,11 +5922,12 @@ keys Tab; has "→ ⏵⏵ bypass" || fail "그 에이전트의 권한 모드 (au
 keys Tab; has "→ ⏸ manual" || fail "한 바퀴"
 keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "┌ 모델·effort" || fail "모델 창 닫기"; }
 pass "Shift+Tab으로 바꾼 모드로 이어 띄우기, 모델 창의 이름·모델·권한 모드"
-text "i"; text "/resume"; wait_for "에이전트 CLI의 대화 이어받기 (porchr)" || fail "슬래시 메뉴는 Claude라고 하지 않는다"
+text "i"; text "/resume"; wait_for "대화 이어받기 (Claude Code만) (porchr)" || fail "슬래시 메뉴는 되는 에이전트를 말한다"
 keys Enter; keys Enter
 wait_for "Grok의 대화는 이어받지 못한다" || fail "이어받기는 못 한다고"
 has "길이 없다" || fail "그 까닭까지 다 보인다"
 has "치고 Enter" && fail "되지 않는 것을 권한다"
+has "Enter 이어받기" && fail "맨 아래 안내 줄도 권하지 않는다"
 text "abcd"; wait_for "› abcd" || fail "이어받기 창에 친 글"
 has "이어받는다" && fail "친 글로도 이어받는다고 하지 않는다"
 keys Escape; wait_for_gone "이어받기 · Grok" || fail "이어받기 창 닫기"

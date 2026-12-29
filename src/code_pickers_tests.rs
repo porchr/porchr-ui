@@ -104,7 +104,7 @@ fn completion_menu_and_docs_are_the_pickers_plugin() {
     let (scr, _, buf) = draw(&mut h, &mut st, 100, 24);
     assert!(scr.contains("/compact") && scr.contains("<지시>") && scr.contains("/context") && scr.contains("1/4"), "{scr}");
     let ours = scr.lines().find(|l| l.contains("/resume (continue)")).expect(&scr);
-    assert!(ours.contains("[id or name]") && ours.contains("에이전트 CLI의 대화 이어받기 (porchr)"), "{ours}");
+    assert!(ours.contains("[id or name]") && ours.contains("대화 이어받기 (Claude Code만) (porchr)"), "{ours}");
     assert!(!scr.contains("/compact ─"), "설명 창은 아직\n{scr}");
     let lines: Vec<&str> = scr.lines().collect();
     let input_row = lines.iter().position(|l| l.contains("│/co")).expect("입력창");
