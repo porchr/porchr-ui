@@ -317,7 +317,7 @@ fn versions_show_when_there_are_no_aliases() {
 }
 
 fn agent(found: Option<bool>, login: Option<bool>) -> porchr_proto::rpc::AgentStatus {
-    porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: Some("2.1.335".into()), login, login_checked: login.is_some(), display_name: None, permission_modes: vec![] }
+    porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: Some("2.1.335".into()), login, login_checked: login.is_some(), display_name: None, permission_modes: vec![], models: vec![] }
 }
 
 /// 로그인 안 됨이면 창 전체가 로그인 안내 (거르기 줄 없이, 치는 글자·화살표·Tab은 아무것도 하지 않는다). 열 때 코어에 로그인을 다시 묻고,
@@ -714,4 +714,202 @@ fn another_agent_brings_its_own_name_and_permission_modes() {
     let scr = t.frame();
     assert!(scr.contains("Grok에 로그인하지 않았다") && scr.contains("셸에서: porchr login --agent grok"), "{scr}");
     assert!(t.press("<CR>").iter().any(|x| matches!(x, Effect::AgentLogin { agent } if agent == "grok")));
+}
+
+/// 코어가 띄울 수 있는 에이전트들: 이름순으로 주어도 창의 차례는 따로다
+fn fleet() -> Vec<porchr_proto::rpc::AgentStatus> {
+    let one = |name: &str, label: &str, modes: &[&str], models: Vec<AgentModel>| porchr_proto::rpc::AgentStatus {
+        agent: name.into(),
+        command: name.into(),
+        display_name: Some(label.into()),
+        permission_modes: modes.iter().map(|m| m.to_string()).collect(),
+        models,
+        ..agent(Some(true), Some(true))
+    };
+    let plain = |value: &str, name: &str, desc: &str, levels: &[&str]| AgentModel { resolved_model: None, ..model(value, name, desc, levels) };
+    vec![
+        one("aider", "Aider", &["manual"], vec![plain("a-1", "A One", "Other", &[])]),
+        one("antigravity", "Antigravity", &["manual", "accept-edits", "auto", "plan"], vec![plain("gemini-4-hydrogen", "Gemini 4 Hydrogen", "Big", &["low", "high"])]),
+        one("claude", "Claude Code", &["manual", "acceptEdits", "plan", "bypassPermissions", "auto"], vec![model("default", "Remembered", "", &["low"])]),
+        one("codex", "Codex", &["manual"], vec![plain("gpt-9", "GPT 9", "Code", &["low"])]),
+        one("grok", "Grok", &["manual", "auto", "bypassPermissions"], vec![plain("grok-4.7", "Grok 4.7", "Latest", &["low", "high"]), plain("grok-4.6", "Grok 4.6", "Older", &[])]),
+    ]
+}
+
+fn with_fleet(mut st: UiState) -> UiState {
+    let current = st.login_agent();
+    st.agents.set_all(fleet(), Some("claude".into()), &current);
+    st
+}
+
+/// 그 글들이 화면에 이 차례로 있나
+fn in_order(scr: &str, words: &[&str]) -> bool {
+    let at: Vec<Option<usize>> = words.iter().map(|w| scr.find(w)).collect();
+    at.iter().all(Option::is_some) && at.is_sorted()
+}
+
+fn picked(e: &[Effect]) -> Option<[Option<&str>; 4]> {
+    e.iter().find_map(|x| match x {
+        Effect::NewPickedSession { pick: p, cwd: None } => Some([p.agent.as_deref(), p.model.as_deref(), p.effort.as_deref(), p.permission_mode.as_deref()]),
+        _ => None,
+    })
+}
+
+/// 모든 에이전트의 영역이 정한 차례(claude·codex·antigravity·grok, 그 밖은 이름순)로 나오고 커서는 지금 세션의 에이전트·모델. 다른 에이전트의
+/// 줄이면 안내 줄·effort·권한이 그 에이전트의 것이고, Enter는 그 spec으로 새 세션 (고르지 않은 칸은 넘기지 않는다). 지금 세션은 바꾸지 않는다
+#[test]
+fn every_agent_has_a_group_and_another_agents_model_opens_a_new_session() {
+    let mut t = T::new(true, None, with_fleet(idle(None)));
+    t.ht = 40;
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(in_order(&scr, &["│ Claude ", "│ Codex ", "│ Antigravity ", "│ Grok ", "│ Aider "]), "{scr}");
+    assert!(scr.contains("❯ Default (recommended)") && !scr.contains("Remembered"), "커서는 지금 모델, 목록은 이 세션의 CLI가 알린 것: {scr}");
+    assert!(scr.contains("Enter 정하기") && !scr.contains("새 세션"), "{scr}");
+    t.press("jjj");
+    let scr = t.frame();
+    assert!(scr.contains("❯ GPT 9") && scr.contains("Enter 새 세션 (Codex)"), "{scr}");
+    t.press("jj");
+    let scr = t.frame();
+    assert!(scr.contains("❯ Grok 4.7") && scr.contains("Enter 새 세션 (Grok)"), "{scr}");
+    assert!(scr.contains("effort  low · high  (고르지 않음)") && scr.contains("권한    (고르지 않음)"), "새 세션의 것은 고르지 않은 채로: {scr}");
+    let e = t.press("<CR>");
+    assert_eq!(picked(&e), Some([Some("grok"), Some("grok-4.7"), None, None]), "{e:?}");
+    assert!(spec_set(&e).is_none() && !t.frame().contains("┌ 모델·effort "), "지금 세션은 그대로, 창은 닫는다");
+    // effort와 권한 모드를 고르면 같이. 다른 영역에 다녀와도 남고 지금 세션의 것과 섞이지 않는다
+    t.run("session.spec");
+    t.press("jjjjjl<Tab><Tab>");
+    let scr = t.frame();
+    assert!(scr.contains("effort  [low] · high") && scr.contains("권한    ⏵⏵ auto"), "{scr}");
+    t.press("gg");
+    let scr = t.frame();
+    assert!(scr.contains("[high] · xhigh") && scr.contains("권한    ⏸ manual") && scr.contains("Enter 정하기"), "{scr}");
+    t.press("jjjjj");
+    assert_eq!(picked(&t.press("<CR>")), Some([Some("grok"), Some("grok-4.7"), Some("low"), Some("auto")]));
+    // effort를 받지 않는 모델에는 넘기지 않는다. 권한은 한 바퀴 돌면 다시 고르지 않음
+    t.run("session.spec");
+    t.press("jjjjjlj<Tab><Tab><Tab><Tab>");
+    assert!(t.frame().contains("권한    (고르지 않음)"), "{}", t.frame());
+    assert_eq!(picked(&t.press("<CR>")), Some([Some("grok"), Some("grok-4.6"), None, None]));
+}
+
+/// 영역의 차례는 옵션 `porchr.opt.agent_order`: 적은 것이 먼저, 나머지는 기본 차례. 목록이 아니면 기본. 찾지 못한 CLI는 나오지 않는다
+#[test]
+fn the_group_order_is_an_option_and_missing_clis_are_left_out() {
+    let mut t = T::new(true, None, with_fleet(idle(None)));
+    t.ht = 40;
+    let mut order = |t: &mut T, lua: &str, want: &[&str]| {
+        t.h.lua.load(lua).exec().unwrap();
+        t.run("session.spec");
+        let scr = t.frame();
+        assert!(in_order(&scr, want), "{lua}: {scr}");
+        assert!(scr.contains("❯ Default (recommended)"), "커서는 늘 지금 에이전트: {scr}");
+        t.press("q");
+    };
+    order(&mut t, "porchr.opt.agent_order = { 'grok', 'aider' }", &["│ Grok ", "│ Aider ", "│ Claude ", "│ Codex ", "│ Antigravity "]);
+    order(&mut t, "porchr.opt.agent_order = 'grok'", &["│ Claude ", "│ Codex ", "│ Antigravity ", "│ Grok ", "│ Aider "]);
+    let gone = porchr_proto::rpc::AgentStatus { found: Some(false), ..fleet().remove(3) };
+    t.st.agents.update(gone, "claude");
+    t.run("session.spec");
+    assert!(!t.frame().contains("Codex"), "{}", t.frame());
+}
+
+/// 거르기: 지금 에이전트의 맞은 줄이 먼저, 없으면 다른 에이전트의 것. 에이전트 이름의 앞부분이면 그 영역 모두. 친 이름을 지금 에이전트에 그대로
+/// 넘기는 줄은 지금 에이전트의 영역에. `/model <다른 에이전트의 모델>`은 그 줄에 커서를 두고 연다
+#[test]
+fn filter_and_slash_model_reach_other_agents() {
+    let mut t = T::new(false, None, with_fleet(idle(None)));
+    t.ht = 40;
+    t.run("session.spec");
+    t.press("grok");
+    let scr = t.frame();
+    assert!(in_order(&scr, &["│ Claude ", "grok (입력한 값)", "│ Grok ", "❯ Grok 4.7", "Grok 4.6"]) && !scr.contains("GPT 9"), "{scr}");
+    t.press("<BS><BS><BS><BS>l");
+    assert!(t.frame().contains("Enter 정하기"), "지금 에이전트에 맞은 줄이 있으면 거기: {}", t.frame());
+    t.press("<Esc>");
+    t.st.focus = WinName::INPUT;
+    t.st.input_set("/model grok-4.6", None);
+    t.press("<CR>");
+    assert!(t.frame().contains("❯ Grok 4.6"), "{}", t.frame());
+    assert_eq!(picked(&t.press("<CR>")), Some([Some("grok"), Some("grok-4.6"), None, None]), "이름으로 댔으니 고른 것");
+}
+
+/// 다른 에이전트의 Pinned 항목도 고를 수 있다: 그 spec으로 새 세션, 적지 않은 칸은 고르지 않은 것. 코어가 모르는 에이전트의 것은 흐리다
+#[test]
+fn a_pinned_spec_of_another_agent_opens_a_new_session() {
+    let mut st = with_fleet(idle(None));
+    st.pinned = vec![pin("빠른그록", "grok", Some("grok-4.7"), Some("high"), None), pin("모름", "nope", Some("x"), None, None)];
+    let mut t = T::new(true, None, st);
+    t.ht = 44;
+    t.run("session.spec");
+    t.press("gg");
+    let scr = t.frame();
+    assert!(scr.contains("❯ 빠른그록") && scr.contains("Grok 4.7·high") && scr.contains("Enter 새 세션 (Grok)"), "{scr}");
+    assert!(scr.contains("effort  low · [high]") && scr.contains("권한    (고르지 않음)"), "{scr}");
+    t.press("j");
+    assert!(t.frame().contains("❯ Default (recommended)"), "모르는 에이전트의 항목은 건너뛴다: {}", t.frame());
+    t.press("k");
+    assert_eq!(picked(&t.press("<CR>")), Some([Some("grok"), Some("grok-4.7"), Some("high"), None]));
+}
+
+/// 로그인 안 된 에이전트는 모델 대신 로그인 줄: Enter는 그 에이전트로 로그인. 열 때 코어에 다시 묻는다. 지금 에이전트가 그래도 고를 다른
+/// 에이전트가 있으면 목록이다 (없으면 창 전체가 안내)
+#[test]
+fn a_logged_out_agent_shows_a_login_row() {
+    let out = |i: usize| porchr_proto::rpc::AgentStatus { login: Some(false), ..fleet().remove(i) };
+    let mut st = with_fleet(idle(None));
+    st.agents.update(out(4), "claude");
+    let mut t = T::new(true, None, st);
+    t.ht = 40;
+    let e = t.run("session.spec");
+    let asked: Vec<_> = e.iter().filter_map(|x| if let Effect::Fetch { name, args, .. } = x { Some((name.as_str(), args["agent"].as_str())) } else { None }).collect();
+    assert_eq!(asked, [("agent_check", Some("grok"))], "{e:?}");
+    let scr = t.frame();
+    assert!(scr.contains("Grok  로그인 안 됨") && scr.contains("porchr login --agent grok") && !scr.contains("Grok 4.7"), "{scr}");
+    t.press("jjjjj");
+    assert!(t.frame().contains("❯ 로그인") && t.frame().contains("Enter 로그인"), "{}", t.frame());
+    let e = t.press("<CR>");
+    assert!(matches!(e.as_slice(), [Effect::AgentLogin { agent }] if agent == "grok"), "{e:?}");
+    // 그사이 로그인했다: 모델이 나온다. 이번에는 지금 에이전트가 로그인 안 됨
+    t.st.agents.update(fleet().remove(4), "claude");
+    t.st.agents.update(out(2), "claude");
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("Claude  로그인 안 됨") && scr.contains("❯ 로그인") && scr.contains("Grok 4.7"), "{scr}");
+}
+
+/// 세션이 없으면 기본 에이전트의 영역에 커서가 있고, 고르면 새 세션이다 (움직이지 않은 Enter도: 보이는 대로)
+#[test]
+fn without_a_session_the_default_agent_is_focused_and_enter_opens_one() {
+    let mut st = UiState::new(String::new(), "/w".into(), None);
+    st.agents.set_all(fleet(), Some("grok".into()), "grok");
+    let mut t = T::new(true, None, st);
+    t.ht = 40;
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("❯ Grok 4.7") && scr.contains("Enter 새 세션 (Grok)"), "{scr}");
+    assert_eq!(picked(&t.press("<CR>")), Some([Some("grok"), Some("grok-4.7"), None, None]));
+}
+
+/// 지금 에이전트의 목록이 아직 없으면 커서가 다른 에이전트의 줄에 서지만, 움직이지 않고 Enter면 닫기만 한다. 목록이 오면 지금 에이전트로 온다
+#[test]
+fn an_untouched_cursor_never_opens_another_agent() {
+    let mut st = idle(None);
+    let list = std::mem::take(&mut st.transcript.models);
+    let mut agents = fleet();
+    agents[2].models.clear();
+    st.agents.set_all(agents, Some("claude".into()), "claude");
+    let mut t = T::new(true, None, st);
+    t.ht = 40;
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("모델 목록이 아직 없다") && scr.contains("❯ GPT 9"), "{scr}");
+    let e = t.press("<CR>");
+    assert!(picked(&e).is_none() && !t.frame().contains("┌ 모델·effort "), "{e:?}");
+    t.run("session.spec");
+    // 세션의 CLI가 목록을 알리면 코어는 agents.changed도 보낸다
+    t.st.transcript.models = list;
+    t.st.agents.update(fleet().remove(2), "claude");
+    let scr = t.frame();
+    assert!(scr.contains("❯ Default (recommended)") && scr.contains("Enter 정하기"), "{scr}");
 }
