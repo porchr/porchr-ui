@@ -824,7 +824,9 @@ fn filter_and_slash_model_reach_other_agents() {
     t.press("grok");
     let scr = t.frame();
     assert!(in_order(&scr, &["│ Claude ", "grok (입력한 값)", "│ Grok ", "❯ Grok 4.7", "Grok 4.6"]) && !scr.contains("GPT 9"), "{scr}");
-    t.press("<BS><BS><BS><BS>l");
+    t.press("<BS><BS><BS><BS>an");
+    assert!(!t.frame().contains("Gemini") && t.frame().contains("❯ Haiku 5.5"), "이름의 한두 글자로는 그 영역(Antigravity)을 다 부르지 않는다: {}", t.frame());
+    t.press("<BS><BS>l");
     assert!(t.frame().contains("Enter 정하기"), "지금 에이전트에 맞은 줄이 있으면 거기: {}", t.frame());
     t.press("<Esc>");
     t.st.focus = WinName::INPUT;
@@ -904,12 +906,81 @@ fn an_untouched_cursor_never_opens_another_agent() {
     t.run("session.spec");
     let scr = t.frame();
     assert!(scr.contains("모델 목록이 아직 없다") && scr.contains("❯ GPT 9"), "{scr}");
+    assert!(scr.contains("Enter 닫기") && !scr.contains("새 세션"), "안내 줄도 그렇게: {scr}");
     let e = t.press("<CR>");
     assert!(picked(&e).is_none() && !t.frame().contains("┌ 모델·effort "), "{e:?}");
+    // effort나 권한을 고르면 그 줄을 고른 것이다
+    t.run("session.spec");
+    t.press("l");
+    assert!(t.frame().contains("Enter 새 세션 (Codex)"), "{}", t.frame());
+    assert_eq!(picked(&t.press("<CR>")), Some([Some("codex"), Some("gpt-9"), Some("low"), None]));
     t.run("session.spec");
     // 세션의 CLI가 목록을 알리면 코어는 agents.changed도 보낸다
     t.st.transcript.models = list;
     t.st.agents.update(fleet().remove(2), "claude");
     let scr = t.frame();
     assert!(scr.contains("❯ Default (recommended)") && scr.contains("Enter 정하기"), "{scr}");
+    assert!(spec_set(&t.press("<CR>")).is_none(), "목록이 와서 옮긴 커서는 고른 것이 아니다");
+}
+
+/// 창이 열린 채 로그인 줄이 모델로 바뀌면 커서는 처음 열 때처럼 지금 모델(받은 값이 있으면 그 모델)로 가고, 움직이지 않은 Enter는 받은 값만 보낸다
+#[test]
+fn models_that_replace_the_login_row_put_the_cursor_on_the_current_model() {
+    let spec = || Some(AgentSpec { model: Some("sonnet".into()), model_origin: Some(ValueOrigin::Session), ..Default::default() });
+    for (typed, row, sent) in [("/model", "❯ Sonnet 5.5", None), ("/model haiku", "❯ Haiku 5.5", Some("haiku"))] {
+        let mut st = with_fleet(idle(spec()));
+        st.agents.update(porchr_proto::rpc::AgentStatus { login: Some(false), ..fleet().remove(2) }, "claude");
+        let mut t = T::new(true, None, st);
+        t.ht = 40;
+        t.st.focus = WinName::INPUT;
+        t.st.input_set(typed, None);
+        t.press("<CR>");
+        assert!(t.frame().contains("❯ 로그인"), "{typed}: {}", t.frame());
+        t.st.agents.update(fleet().remove(2), "claude");
+        assert!(t.frame().contains(row), "{typed}: {}", t.frame());
+        let got = spec_set(&t.press("<CR>"));
+        assert_eq!(got.as_ref().and_then(|g| g.0.as_deref()), sent, "{typed}: {got:?}");
+    }
+}
+
+/// 커서가 있던 줄이 없어지면 같은 에이전트의 영역에 남는다: 다른 에이전트의 줄로 밀려 Enter가 새 세션을 열지 않는다
+#[test]
+fn a_vanished_row_keeps_the_cursor_in_its_group() {
+    let mut t = T::new(true, None, with_fleet(idle(None)));
+    t.ht = 40;
+    t.run("session.spec");
+    t.press("Hjjjj");
+    assert!(t.frame().contains("❯ Sonnet 4.6"), "{}", t.frame());
+    t.press("H");
+    assert!(t.frame().contains("❯ Haiku 5.5"), "판을 감추면 그 영역의 끝 줄: {}", t.frame());
+    // 고른 줄이 바깥에서 바뀌어 없어지면 다시 골라야 한다
+    t.st.transcript.models.truncate(2);
+    t.st.agents.update(porchr_proto::rpc::AgentStatus { version: Some("2.1.999".into()), ..fleet().remove(2) }, "claude");
+    assert!(t.frame().contains("❯ Sonnet 5.5"), "{}", t.frame());
+    let e = t.press("<CR>");
+    assert!(spec_set(&e).is_none() && picked(&e).is_none(), "{e:?}");
+    // Grok 세션 (위에 다른 에이전트의 영역이 있다): 입력한 값 줄에서 거르기를 꺼도 Grok에
+    let mut st = idle(None);
+    st.sessions.set_all(vec![porchr_proto::SessionInfo { agent: "grok".into(), ..info("s", SessionState::Idle, 1, 1) }]);
+    st.transcript.models = fleet().remove(4).models;
+    let mut t = T::new(true, None, with_fleet(st));
+    t.ht = 40;
+    t.run("session.spec");
+    t.press("<C-f>xyz");
+    assert!(t.frame().contains("❯ xyz (입력한 값)"), "{}", t.frame());
+    t.press("<C-f>");
+    assert!(t.frame().contains("❯ Grok 4.7"), "{}", t.frame());
+}
+
+/// 에이전트마다의 목록을 주지 않는 옛 코어면 지금 에이전트의 영역만 있다
+#[test]
+fn an_older_core_without_model_lists_shows_only_the_current_agent() {
+    let mut st = idle(None);
+    let bare = fleet().into_iter().map(|a| porchr_proto::rpc::AgentStatus { models: vec![], login: Some(a.agent != "grok"), ..a }).collect();
+    st.agents.set_all(bare, Some("claude".into()), "claude");
+    let mut t = T::new(true, None, st);
+    t.ht = 40;
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("❯ Default (recommended)") && !scr.contains("Codex") && !scr.contains("Grok") && !scr.contains("로그인"), "{scr}");
 }
