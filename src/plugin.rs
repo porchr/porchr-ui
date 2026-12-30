@@ -413,6 +413,8 @@ pub struct PluginHost {
     pushed_commands: RefCell<Option<Vec<porchr_proto::AvailableCommand>>>,
     /// 마지막으로 Lua에 넘긴 모델 목록 (`porchr.models()`)
     pushed_models: RefCell<Option<Vec<porchr_proto::AgentModel>>>,
+    /// 마지막으로 넘긴 에이전트 상태 (모델 목록이 들어 있어 바뀌었을 때만 다시 만든다)
+    pushed_agents: RefCell<Option<crate::agents::Shown>>,
     /// `porchr.theme.list()`에 마지막으로 넣은 테마 목록
     pushed_themes: RefCell<Option<std::sync::Arc<crate::theme::Catalog>>>,
     /// 지금 실행하는 묶음의 키 (연산자 대기의 showcmd)
@@ -468,8 +470,8 @@ pub struct PluginHost {
     /// `on_ui("status")`·`on_ui("usage")`·`on_ui("search")`에 마지막으로 알린 상태 묶음·사용량·찾은 결과의 지문
     ui_status: Option<u64>,
     ui_usage: Option<u64>,
-    /// `on_ui("agents")`에 마지막으로 알린 에이전트 상태 지문
-    ui_agents: Option<u64>,
+    /// `on_ui("agents")`에 마지막으로 알린 에이전트 상태
+    ui_agents: Option<crate::agents::Shown>,
     /// `on_ui("pinned")`에 마지막으로 알린 Pinned 목록 지문
     ui_pinned: Option<u64>,
     /// `on_ui("flows")`에 마지막으로 알린 흐름 목록 지문, `porchr.flows()`에 넣은 지문
@@ -873,6 +875,7 @@ impl PluginHost {
             completion_opts,
             pushed_commands: RefCell::new(None),
             pushed_models: RefCell::new(None),
+            pushed_agents: RefCell::new(None),
             pushed_themes: RefCell::new(None),
             binding_keys: String::new(),
             visual_return: None,
@@ -2672,9 +2675,12 @@ impl PluginHost {
             if let Ok(v) = self.to_lua(&crate::status_api::usage(st)) {
                 let _ = p.set("_usage", v);
             }
-            // porchr.agents(): 에이전트 CLI 상태 (agents.rs)
-            if let Ok(v) = self.to_lua(&crate::agents::agents_json(&st.agents)) {
-                let _ = p.set("_agents", v);
+            // porchr.agents(): 에이전트 CLI 상태 (agents.rs). 바뀌었을 때만
+            if !self.pushed_agents.borrow().as_ref().is_some_and(|s| st.agents.is_shown(s)) {
+                if let Ok(v) = self.to_lua(&crate::agents::agents_json(&st.agents)) {
+                    let _ = p.set("_agents", v);
+                    *self.pushed_agents.borrow_mut() = Some(st.agents.shown());
+                }
             }
             // porchr.pinned(): 설정 파일 [[pinned]] (status_api.rs)
             if let Ok(v) = self.to_lua(&crate::status_api::pinned(st)) {
@@ -3021,8 +3027,8 @@ impl PluginHost {
         }
         // 에이전트 CLI 상태 (모델 창의 로그인·CLI 없음 안내)
         if wants("agents") {
-            let fp = crate::status_api::fingerprint(&crate::agents::agents_json(&st.agents));
-            if self.ui_agents.replace(fp) != Some(fp) {
+            if !self.ui_agents.as_ref().is_some_and(|s| st.agents.is_shown(s)) {
+                self.ui_agents = Some(st.agents.shown());
                 events.push(("agents", json!({ "kind": "agents" })));
             }
         }

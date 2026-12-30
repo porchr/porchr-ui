@@ -42,7 +42,23 @@ pub struct Agents {
     warned: BTreeMap<String, Problem>,
 }
 
+/// 플러그인에 보이는 것 ([`agents_json`]이 읽는 칸): 바뀌었는지 맞대려고 남겨 둔다
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    agents: BTreeMap<String, AgentStatus>,
+    default: Option<String>,
+}
+
 impl Agents {
+    pub fn shown(&self) -> Shown {
+        Shown { agents: self.agents.clone(), default: self.default.clone() }
+    }
+
+    /// 그때 보인 것 그대로인가
+    pub fn is_shown(&self, s: &Shown) -> bool {
+        self.agents == s.agents && self.default == s.default
+    }
+
     /// 기본 에이전트의 이름
     pub fn default_agent(&self) -> &str {
         self.default.as_deref().unwrap_or("claude")
