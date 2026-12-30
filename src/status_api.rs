@@ -194,9 +194,13 @@ fn model_name(st: &UiState, value: &str) -> Option<String> {
 
 /// `porchr.models()`: 지금 세션의 에이전트 CLI가 고를 수 있다고 알린 모델, 그 CLI의 차례 (`available_models`)
 pub fn models(st: &UiState) -> Value {
+    models_json(&st.transcript.models)
+}
+
+/// 모델 목록 하나 (`porchr.models()`, `porchr.agents()`의 `models`)
+pub fn models_json(models: &[porchr_proto::AgentModel]) -> Value {
     Value::Array(
-        st.transcript
-            .models
+        models
             .iter()
             .map(|m| {
                 json!({

@@ -1,4 +1,4 @@
-//! 에이전트 CLI의 상태 (찾음·판·로그인): 코어가 뜰 때 뒤에서 확인한 것 (`agents.get`, `agents.changed`). 화면 플러그인이
+//! 에이전트 CLI의 상태 (찾음·판·로그인·고를 수 있는 모델): 코어가 뜰 때 뒤에서 확인한 것 (`agents.get`, `agents.changed`). 화면 플러그인이
 //! `porchr.agents()`로 읽는다 (porchr-code 모델 창: 로그인 안 됨·CLI 없음이면 창 전체를 안내로)
 //!
 //! - 사용자가 할 일이 있는 것(CLI를 찾지 못함, 로그인 안 됨)은 엔진이 오른쪽 위에 주의 알림을 한 번 띄운다: 붙을 때 이미 그렇거나,
@@ -93,11 +93,12 @@ impl Agents {
     }
 }
 
-/// `agent_check`의 한 에이전트: `{ agent, command, found, version, login, login_checked, display_name, permission_modes }` (모르면 nil)
+/// `agent_check`의 한 에이전트: `{ agent, command, found, version, login, login_checked, display_name, permission_modes, models }` (모르면 nil)
 pub fn status_json(s: &AgentStatus) -> Value {
     let modes = (!s.permission_modes.is_empty()).then_some(&s.permission_modes);
+    let models = (!s.models.is_empty()).then(|| crate::status_api::models_json(&s.models));
     json!({ "agent": s.agent, "command": s.command, "found": s.found, "version": s.version, "login": s.login, "login_checked": s.login_checked,
-        "display_name": s.display_name, "permission_modes": modes })
+        "display_name": s.display_name, "permission_modes": modes, "models": models })
 }
 
 /// `porchr.agents()`: 에이전트 이름 → 상태 ([`status_json`]의 칸과 `default`: 기본 에이전트인가)
@@ -115,7 +116,7 @@ mod tests {
     use super::*;
 
     fn st(found: Option<bool>, login: Option<bool>) -> AgentStatus {
-        AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login, login_checked: login.is_some(), display_name: None, permission_modes: vec![] }
+        AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login, login_checked: login.is_some(), display_name: None, permission_modes: vec![], models: vec![] }
     }
 
     #[test]
@@ -144,6 +145,10 @@ mod tests {
         assert_eq!(v["claude"]["version"], "2.1.335");
         assert!(v["claude"]["login"].is_null());
         assert_eq!(v["claude"]["found"], true);
+        assert!(v["claude"]["models"].is_null(), "받은 목록이 없으면 nil");
+        let m = porchr_proto::AgentModel { value: "opus".into(), display_name: None, description: None, resolved_model: None, supports_effort: None, effort_levels: vec!["low".into()] };
+        a.update(AgentStatus { models: vec![m], ..st(Some(true), None) }, "claude");
+        assert_eq!((&agents_json(&a)["claude"]["models"][0]["value"], &agents_json(&a)["claude"]["models"][0]["effort_levels"][0]), (&json!("opus"), &json!("low")));
         a.set_unsupported();
         assert_eq!(agents_json(&a), json!({}));
     }

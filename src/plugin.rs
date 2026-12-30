@@ -182,6 +182,7 @@ struct LuaAction {
 const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("session.switch", &["id"]),
     ("session.new", &[]),
+    ("agent.login", &[]),
     ("session.new_sub", &["parent"]),
     ("session.delete", &["ids"]),
     // 에이전트 프로세스 닫기 (트리의 커서 세션, close_agent.rs): 턴 중·백그라운드 작업이 남았으면 엔진의 확인 창
@@ -3478,10 +3479,15 @@ impl PluginHost {
             }
             ("session.new", Some(a)) => {
                 let text = |k: &str| a.get(k).and_then(|v| v.as_str()).map(String::from);
-                Ok(vec![match text("agent") {
-                    Some(agent) => Effect::NewAgentSession { agent, cwd: text("cwd") },
-                    None => Effect::NewSession(text("cwd")),
+                let pick = crate::state::NewPick { agent: text("agent"), model: text("model"), effort: text("effort"), permission_mode: text("permission_mode") };
+                Ok(vec![match pick == Default::default() {
+                    true => Effect::NewSession(text("cwd")),
+                    false => Effect::NewPickedSession { pick, cwd: text("cwd") },
                 }])
+            }
+            ("agent.login", Some(a)) => {
+                let agent = a.get("agent").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| st.login_agent());
+                Ok(vec![Effect::AgentLogin { agent }])
             }
             // sub는 그 세션의 main 아래에 (sub를 주면 그 main: 한 단계), 폴더는 주지 않으면 main의 폴더
             ("session.new_sub", Some(a)) => {
@@ -6805,6 +6811,10 @@ error('x')
             end
             porchr.mode.define("n", {})
             porchr.keymap.set("n", "x", function() porchr.fetch("agent_check", nil, function(ok, v) CHECKED = ok end) end)
+            porchr.keymap.set("n", "l", function() porchr.action("agent.login", { agent = "grok" }) end)
+            porchr.keymap.set("n", "m", function() porchr.action("agent.login", {}) end)
+            porchr.keymap.set("n", "s", function() porchr.action("session.new", { agent = "grok", model = "grok-4.7", effort = "high", permission_mode = "auto", cwd = "/x" }) end)
+            porchr.keymap.set("n", "e", function() porchr.action("session.new", { model = "opus" }) end)
         "##).unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
@@ -6813,7 +6823,7 @@ error('x')
         let gs = |h: &PluginHost, n: &str| h.lua.globals().get::<String>(n).unwrap();
         h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
         assert_eq!(gs(&h, "AGENT"), "nil", "받기 전에는 없다");
-        let s = |found, login: Option<bool>| porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login, login_checked: login.is_some(), display_name: None, permission_modes: vec![] };
+        let s = |found, login: Option<bool>| porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login, login_checked: login.is_some(), display_name: None, permission_modes: vec![], models: vec![] };
         let warn = st.agents.set_all(vec![s(None, Some(false))], None, "claude");
         assert_eq!(warn.len(), 1, "지난번 로그인 안 됨도 붙을 때 알린다");
         h.push_state(&mut st);
@@ -6829,6 +6839,13 @@ error('x')
         assert_eq!(gs(&h, "AGENT"), "claude|true|2.1.335|true");
         let e = press(&mut h, &mut st, "x");
         assert!(matches!(e.as_slice(), [Effect::Fetch { name, args, .. }] if name == "agent_check" && args.is_null()), "{e:?}");
+        // 에이전트를 댄 로그인, 고른 것을 다 넘기는 새 세션 (에이전트를 대지 않으면 기본 에이전트)
+        assert_eq!(press(&mut h, &mut st, "l"), vec![Effect::AgentLogin { agent: "grok".into() }]);
+        assert_eq!(press(&mut h, &mut st, "m"), vec![Effect::AgentLogin { agent: "claude".into() }]);
+        let pick = crate::state::NewPick { agent: Some("grok".into()), model: Some("grok-4.7".into()), effort: Some("high".into()), permission_mode: Some("auto".into()) };
+        assert_eq!(press(&mut h, &mut st, "s"), vec![Effect::NewPickedSession { pick, cwd: Some("/x".into()) }]);
+        let pick = crate::state::NewPick { model: Some("opus".into()), ..Default::default() };
+        assert_eq!(press(&mut h, &mut st, "e"), vec![Effect::NewPickedSession { pick, cwd: None }]);
     }
 
     #[test]
