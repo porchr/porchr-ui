@@ -2,7 +2,7 @@
 
 use crate::plugin::PluginHost;
 use crate::sessions::Notifier;
-use crate::state::{CompatWarning, Effect, UiState};
+use crate::state::{CompatWarning, Effect, NewPick, UiState};
 use crate::wins::WinName;
 use std::io::Write;
 use anyhow::Result;
@@ -1079,17 +1079,8 @@ impl App {
     }
 
     /// `parent`가 있으면 그 main의 sub로. sub의 권한 모드는 코어가 부모 것으로 정한다 (모드를 주면 부모와 같아야 한다)
-    pub async fn create_in(client: &MuxClient, agent: &str, cwd: &str, permission_mode: Option<String>, parent: Option<String>) -> Result<String> {
-        let r: CreateResult = client
-            .call_as(method::SESSION_CREATE, CreateParams {
-                    agent: agent.into(),
-                    cwd: cwd.into(),
-                    permission_mode,
-                    parent_session_id: parent,
-                    model: None,
-                    effort: None,
-                })
-            .await?;
+    pub async fn create_in(client: &MuxClient, params: CreateParams) -> Result<String> {
+        let r: CreateResult = client.call_as(method::SESSION_CREATE, params).await?;
         Ok(r.session_id)
     }
 
@@ -1717,19 +1708,21 @@ impl App {
             // 위에서 했다 (끊겨 있어도 먼저)
             Effect::RestoreSnapshot => {}
             Effect::NewSession(cwd) => {
-                if let Err(e) = self.switch_to_new_session(cwd, None, None).await {
+                if let Err(e) = self.switch_to_new_session(cwd, None, NewPick::default()).await {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
                 }
             }
-            Effect::NewAgentSession { agent, cwd } => {
+            Effect::NewPickedSession { pick, cwd } => {
                 // 에이전트를 골랐으니 앞서 닫았어도 다시 묻는다 (세션에 붙을 때, [`Self::ask_undecided`])
-                self.state.agents.asked_mode.remove(&agent);
-                if let Err(e) = self.switch_to_new_session(cwd, None, Some(agent)).await {
+                if let Some(agent) = &pick.agent {
+                    self.state.agents.asked_mode.remove(agent);
+                }
+                if let Err(e) = self.switch_to_new_session(cwd, None, pick).await {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
                 }
             }
             Effect::NewSubSession { parent, cwd } => {
-                if let Err(e) = self.switch_to_new_session(Some(cwd), Some(parent), None).await {
+                if let Err(e) = self.switch_to_new_session(Some(cwd), Some(parent), NewPick::default()).await {
                     self.state.error(t!("app.new_sub_failed", error = format!("{e:#}")));
                 }
             }
@@ -1989,14 +1982,15 @@ impl App {
         });
     }
 
-    /// `agent`: 고른 에이전트. 고르지 않았으면 sub는 그 main의 에이전트, 아니면 기본 에이전트
-    async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>, agent: Option<String>) -> Result<()> {
+    /// `pick`: 고른 것. 에이전트를 고르지 않았으면 sub는 그 main의 에이전트, 아니면 기본 에이전트. 고르지 않은 모델·effort·권한 모드는 코어가 정한다
+    async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>, pick: NewPick) -> Result<()> {
         let old = self.state.session_id.clone();
         let cwd = cwd.unwrap_or_else(|| self.state.cwd.clone());
         // sub는 부모의 권한 모드를 따른다: `--permission-mode`로 띄운 porchr-ui의 모드를 넘기지 않는다
-        let mode = if parent.is_some() { None } else { self.new_session_mode.clone() };
-        let agent = agent.unwrap_or_else(|| self.state.agents.unpicked().to_string());
-        let id = Self::create_in(&self.client, &agent, &cwd, mode, parent).await?;
+        let mode = if parent.is_some() { None } else { pick.permission_mode.or_else(|| self.new_session_mode.clone()) };
+        let agent = pick.agent.unwrap_or_else(|| self.state.agents.unpicked().to_string());
+        let params = CreateParams { agent, cwd, permission_mode: mode, parent_session_id: parent, model: pick.model, effort: pick.effort };
+        let id = Self::create_in(&self.client, params).await?;
         self.attach(&id).await?;
         // 화면이 바뀌니 기록만 (세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
         // 시작 화면이나 welcome에서 열었으면 이전 세션이 없다
@@ -2215,7 +2209,9 @@ impl App {
     /// 같이 간다 (`/clear` 따라가기와 같다). 보내는 것은 부른 쪽
     async fn start_from_welcome(&mut self) -> Result<()> {
         let cwd = self.state.launch_cwd.clone().unwrap_or_else(|| self.state.cwd.clone());
-        let id = Self::create_in(&self.client, self.state.agents.unpicked(), &cwd, self.new_session_mode.clone(), None).await?;
+        let agent = self.state.agents.unpicked().to_string();
+        let params = CreateParams { agent, cwd, permission_mode: self.new_session_mode.clone(), parent_session_id: None, model: None, effort: None };
+        let id = Self::create_in(&self.client, params).await?;
         let input = std::mem::take(&mut self.state.input);
         let marks = std::mem::take(&mut self.state.input_marks);
         let browse = self.state.browse.take();

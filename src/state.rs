@@ -83,6 +83,15 @@ pub enum CursorShape {
     Underline,
 }
 
+/// 새 세션에 고른 것 (`session.new`의 인자). 고르지 않은 칸은 없다: 코어가 설정대로 정한다
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewPick {
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission_mode: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// 데스크톱 알림·벨 (`porchr.desktop_notify(title, body)`): 방법은 `[ui] notify`, tmux 안이면 감싸서
@@ -109,8 +118,8 @@ pub enum Effect {
     Cancel,
     /// 새 세션을 만들고 그리로 간다. 폴더가 없으면 지금 세션의 폴더
     NewSession(Option<String>),
-    /// 고른 에이전트로 새 세션 (`session.new`의 `agent`)
-    NewAgentSession { agent: String, cwd: Option<String> },
+    /// 고른 에이전트·모델·effort·권한 모드로 새 세션 (`session.new`의 인자)
+    NewPickedSession { pick: NewPick, cwd: Option<String> },
     /// 이 porchr-ui를 켤 때 읽은 ui-snapshot을 되살린다 (porchr#79, snapshot.rs): 탭·window 나눔·buffer 목록·트리 열림·지금 탭과 window. 묻지 않는다
     RestoreSnapshot,
     /// 이 main 아래에 sub 세션을 만들고 그리로 간다. 권한 모드는 코어가 부모 것으로 정한다
@@ -3193,7 +3202,7 @@ mod tests {
     #[test]
     fn agents_and_pinned_follow_session_switch() {
         let mut s = fresh();
-        let status = porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found: Some(true), version: Some("2.1.335".into()), login: Some(false), login_checked: true, display_name: None, permission_modes: vec![] };
+        let status = porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found: Some(true), version: Some("2.1.335".into()), login: Some(false), login_checked: true, display_name: None, permission_modes: vec![], models: vec![] };
         assert_eq!(s.agents.set_all(vec![status.clone()], None, "claude").len(), 1, "로그인 안 됨을 한 번 알린다");
         s.pinned = vec![porchr_proto::rpc::PinnedSpec { name: "코딩용".into(), agent: "claude".into(), model: Some("sonnet".into()), effort: None, permission_mode: None }];
         let mut st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));

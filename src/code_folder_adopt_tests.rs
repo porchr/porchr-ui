@@ -631,6 +631,7 @@ fn a_new_session_with_a_picked_agent() {
         login_checked: true,
         display_name: Some(name.into()),
         permission_modes: vec![],
+        models: vec![],
     };
     let state = |found| {
         let mut st = UiState::new("a".into(), "/w".into(), None);
@@ -644,7 +645,7 @@ fn a_new_session_with_a_picked_agent() {
     assert!(scr.contains("새 세션 · 에이전트 고르기"), "{scr}");
     assert!(scr.contains("Claude Code") && scr.contains("1.0.116 · 기본") && scr.contains("1.0.116 · 로그인 안 됨"), "{scr}");
     assert!(scr.lines().any(|l| l.contains("❯ ") && l.contains("Grok")), "커서는 기본이 아닌 첫 줄: {scr}");
-    assert_eq!(t.press("<CR>"), vec![Effect::NewAgentSession { agent: "grok".into(), cwd: None }]);
+    assert_eq!(t.press("<CR>"), vec![Effect::NewPickedSession { pick: crate::state::NewPick { agent: Some("grok".into()), ..Default::default() }, cwd: None }]);
     // 찾지 못한 에이전트는 맨 아래로: 처음 커서는 찾은 것에
     let mut st = state(true);
     st.agents.set_all(

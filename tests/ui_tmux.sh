@@ -4751,7 +4751,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
 # --- 모델 창 Pinned 영역 (porchr#64): 설정 파일 [[pinned]]의 이름 붙인 spec이 모델 창 맨 위 Pinned 머리 줄 아래에 적은 차례로 (왼쪽 이름, 오른쪽
-#     `모델 이름·effort·권한 모드`: 모델 이름은 그 CLI가 알린 표시 이름). 지금 세션의 에이전트가 아닌 항목은 흐리고 커서가 서지 않는다. 처음 커서는
+#     `모델 이름·effort·권한 모드`: 모델 이름은 그 CLI가 알린 표시 이름). 띄울 수 없는 에이전트의 항목은 흐리고 커서가 서지 않는다. 처음 커서는
 #     vendor 영역(Claude)의 지금 모델, Pinned 줄에 서면 effort·권한 줄이 그 항목의 값 (h l Tab으로 바뀌지 않는다). Enter는 지금과 다른 칸만
 #     session.spec.set (대화 창 spec 블록, 머리줄), 다 같으면 닫기만. 모델 id 판 줄은 `+ 판 N개 더 (H)` ---
 "$BIN" stop > /dev/null
@@ -4804,7 +4804,7 @@ P_HEAD="$(line_of "│ Pinned ")"; P_A="$(line_of "코딩용")"; P_B="$(line_of 
 [ "$P_HEAD" -lt "$P_A" ] && [ "$P_A" -lt "$P_B" ] && [ "$P_B" -lt "$P_C" ] && [ "$P_C" -lt "$P_V" ] || fail "차례: Pinned 머리 줄, 적은 차례의 항목, 그 아래 Claude 영역 ($P_HEAD $P_A $P_B $P_C $P_V)"
 has "❯ Default (recommended)" || fail "처음 커서는 vendor 영역의 지금 모델"
 has "+ 판 8개 더 (H)" || fail "모델 id 판 줄은 판 N개 더"
-[ "$(fg_at "남의도구")" = "$(fg_at "Most efficient")" ] || fail "다른 에이전트 항목은 흐리다 (설명 글과 같은 색: $(fg_at "남의도구") / $(fg_at "Most efficient"))"
+[ "$(fg_at "남의도구")" = "$(fg_at "Most efficient")" ] || fail "띄울 수 없는 에이전트의 항목은 흐리다 (설명 글과 같은 색: $(fg_at "남의도구") / $(fg_at "Most efficient"))"
 [ "$(fg_at "코딩용")" != "$(fg_at "남의도구")" ] || fail "고를 수 있는 항목은 흐리지 않다"
 text "k"; wait_for "❯ 간단한질문" || fail "k: Pinned 줄로"
 text "k"; wait_for "❯ 코딩용" || fail "k: 다른 에이전트 항목은 커서가 건너뛴다"
@@ -4823,7 +4823,7 @@ text "gg"; wait_for "❯ 코딩용" || fail "gg는 Pinned 첫 줄"
 keys Enter; sleep 0.5
 has "┌ 모델·effort" && fail "다 같으면 보내지 않고 닫는다"
 [ "$(count "spec: 모델 → Opus 5.5")" = 1 ] || fail "다 같으면 다시 보내지 않는다"
-pass "모델 창 Pinned: 맨 위 머리 줄과 적은 차례의 항목 (이름, 모델 표시 이름·effort·권한), 다른 에이전트 항목은 흐리고 건너뛴다, 그 항목의 값을 보이고 Enter는 다른 칸만"
+pass "모델 창 Pinned: 맨 위 머리 줄과 적은 차례의 항목 (이름, 모델 표시 이름·effort·권한), 띄울 수 없는 에이전트의 항목은 흐리고 건너뛴다, 그 항목의 값을 보이고 Enter는 다른 칸만"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
@@ -5880,7 +5880,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 # --- 다른 에이전트 (porchr#87): <leader>fA로 에이전트를 골라 새 세션을 연다 (<leader>fn은 기본 에이전트로 바로). 그 에이전트의 권한 모드를 아직
 #     고르지 않았으면 처음 실행 창이 그때 뜬다 (켤 때는 기본 에이전트만 묻는다). 권한 요청은 "이번만 허용"이 맨 앞이고, 거절에 글을 실을 수 없는
 #     에이전트면 쓴 말은 그 턴 뒤 다음 글로 한 번만 보인다. Shift+Tab은 프로세스를 닫고 다음 글이 고른 모드로 이어 띄운다. 모델 창의 이름·권한 모드도 그
-#     에이전트의 것이다. sub는 그 main과 같은 에이전트 ---
+#     에이전트의 것이고, 다른 에이전트의 모델을 고르면 새 세션이다. sub는 그 main과 같은 에이전트 ---
 "${TM[@]}" kill-server > /dev/null 2>&1 || true
 "$BIN" stop > /dev/null 2>&1 || true
 export PORCHR_SOCKET="$TMP/core-agents.sock" PORCHR_STATE_DIR="$TMP/state-agents" PORCHR_GROK_BIN="$CORE/tests/fake_grok.py" FAKE_GROK_DIR="$TMP/fake-grok"
@@ -5918,10 +5918,27 @@ text "i"; text "tool"; keys Enter; wait_for "했다" || fail "auto로 이어 띄
 keys Escape; wait_for "· idle" || fail "auto 턴이 끝났다"
 keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "모델 창"
 has "│ Grok " && has "Grok 4.6" || fail "그 에이전트의 이름과 모델"
-keys Tab; has "→ ⏵⏵ bypass" || fail "그 에이전트의 권한 모드 (auto 다음은 bypass)"
-keys Tab; has "→ ⏸ manual" || fail "한 바퀴"
+keys Tab; wait_for "→ ⏵⏵ bypass" || fail "그 에이전트의 권한 모드 (auto 다음은 bypass)"
+keys Tab; wait_for "→ ⏸ manual" || fail "한 바퀴"
 keys Escape; wait_for_gone "┌ 모델·effort" || { text "q"; wait_for_gone "┌ 모델·effort" || fail "모델 창 닫기"; }
 pass "Shift+Tab으로 바꾼 모드로 이어 띄우기, 모델 창의 이름·모델·권한 모드"
+# 모델 창에는 다른 에이전트의 영역도 있고 (차례는 porchr.opt.agent_order), 거기서 고르면 그 spec으로 새 세션이다. 보던 세션은 그대로
+N_ALL="$("$BIN" ls | wc -l | tr -d ' ')"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "모델 창 (다른 에이전트)"
+[ "$(line_of "│ Claude ")" -lt "$(line_of "│ Grok ")" ] || fail "Claude 영역이 Grok 위"
+text "gg"; wait_for "Enter 새 세션 (Claude)" || fail "다른 에이전트의 줄이면 Enter는 새 세션이라고"
+text "j"; text "h"; keys Tab
+wait_for "권한    ⏸ manual" || fail "그 에이전트의 권한 모드에서 고른다"
+has "\[max\]" || fail "그 모델의 effort에서 고른다"
+keys Enter; wait_for_gone "┌ 모델·effort" || fail "고르면 닫힌다"
+for _ in $(seq 1 60); do [ "$("$BIN" ls | wc -l | tr -d ' ')" = "$((N_ALL + 1))" ] && break; sleep 0.1; done
+SN="$("$BIN" ls | grep claude | grep -v "$SG" | awk '{print $1}')"
+[ -n "$SN" ] && [ "$(wc -l <<<"$SN" | tr -d ' ')" = 1 ] || fail "새 세션 하나: $("$BIN" ls)"
+"$BIN" spec "$SN" --json | python3 -I -c 'import json,sys; v=json.load(sys.stdin); assert (v["spec"]["model"], v["spec"]["effort"], v["permissionMode"]) == ("opus", "max", "manual"), v' || fail "고른 모델·effort·권한 모드로: $("$BIN" spec "$SN" --json)"
+wait_for "$(cut -c1-8 <<<"$SN")" || fail "그 세션이 열린다"
+keys Space; text "bb"; wait_for "Grok 4.7" || fail "보던 세션은 그대로 남아 있다"
+"$BIN" rm "$SN" > /dev/null || fail "새 세션 치우기"
+pass "모델 창: 다른 에이전트의 영역과 차례, 거기서 고르면 그 모델·effort·권한 모드로 새 세션"
 text "i"; text "/resume"; wait_for "대화 이어받기 (Claude Code만) (porchr)" || fail "슬래시 메뉴는 되는 에이전트를 말한다"
 keys Enter; keys Enter
 wait_for "Grok의 대화는 이어받지 못한다" || fail "이어받기는 못 한다고"
