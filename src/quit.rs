@@ -402,11 +402,12 @@ pub(crate) mod tests {
     }
 
     /// 가짜 코어 (소켓 하나, 연결 하나): 받은 메서드를 적고 `answer(메서드, 그 메서드를 앞에 받은 수)`가 준 답(`result` 또는 `error`, null이면
-    /// 답하지 않는다)을 보낸다. `core.shutdown`에 답했으면 소켓을 지운다 (코어가 꺼졌다)
+    /// 답하지 않는다)을 보낸다. `core.shutdown`에 답했으면 소켓을 지운다 (코어가 꺼졌다). `dir`의 이름은 짧게: macOS의 소켓 경로는 103바이트까지이고
+    /// 기본 임시 폴더가 이미 57바이트다 (프로세스 번호가 한 자리 길어져 넘은 적이 있다)
     pub(crate) fn fake_core(dir: &std::path::Path, answer: fn(&str, usize) -> serde_json::Value) -> (crate::app::App, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{BufRead, Write};
         let socket = dir.join("c.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap_or_else(|e| panic!("{}: {e}", socket.display()));
         let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
         let got = seen.clone();
         let sock = socket.clone();

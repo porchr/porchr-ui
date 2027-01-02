@@ -1362,7 +1362,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn screen_requests_are_answered_while_another_program_has_the_screen() {
         use porchr_proto::rpc::notify;
-        let dir = crate::testdir::TestDir::new("ui-respond-in-editor");
+        let dir = crate::testdir::TestDir::new("ui-respond");
         let (mut app, seen) = crate::quit::tests::fake_core(&dir, |_, _| serde_json::json!({ "result": {} }));
         app.state = state::UiState::new("s1".into(), "/".into(), None);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

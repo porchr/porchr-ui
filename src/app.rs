@@ -2579,7 +2579,7 @@ mod tests {
         use crate::sessions::tests::info;
         use crate::splits::Buf;
         use porchr_proto::SessionState;
-        let dir = crate::testdir::TestDir::new("ui-changes-missed");
+        let dir = crate::testdir::TestDir::new("ui-missed");
         let (mut app, seen) = crate::quit::tests::fake_core(&dir, reloaded);
         app.state.buffer_subs = true;
         app.state.sessions.set_all(vec![info("s", SessionState::Idle, 1, 1), info("g", SessionState::Idle, 2, 2), info("x", SessionState::Running, 3, 3), info("w", SessionState::Idle, 4, 4)]);
@@ -2621,7 +2621,7 @@ mod tests {
         use crate::sessions::tests::info;
         use crate::splits::Buf;
         use porchr_proto::SessionState;
-        let dir = crate::testdir::TestDir::new("ui-changes-missed-current");
+        let dir = crate::testdir::TestDir::new("ui-gone");
         let (mut app, _seen) = crate::quit::tests::fake_core(&dir, current_gone);
         app.state = UiState::new("g".into(), "/".into(), None);
         app.state.sessions.set_all(vec![SessionInfo { last_seq: 5, ..info("g", SessionState::Idle, 2, 2) }, info("s", SessionState::Idle, 1, 1)]);
@@ -2643,7 +2643,7 @@ mod tests {
     /// 데스크톱 알림(`porchr.desktop_notify`)은 지난 알림에도 기록 수준으로 `제목: 본문` 한 줄 (알림 창에는 뜨지 않는다). 내보내지 않는 설정이어도
     #[tokio::test(flavor = "multi_thread")]
     async fn desktop_notifications_are_kept_in_the_history() {
-        let dir = crate::testdir::TestDir::new("ui-desktop-history");
+        let dir = crate::testdir::TestDir::new("ui-desktop");
         let (mut app, _seen) = crate::quit::tests::fake_core(&dir, reloaded);
         app.notifier.mode = crate::sessions::NotifyMode::Off;
         app.state.notice = None;
